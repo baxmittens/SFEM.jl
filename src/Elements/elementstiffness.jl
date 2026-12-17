@@ -1,13 +1,11 @@
 
-function response(matpars, εtr::SVector{3,Float64}, εpl::SVector{3,Float64}, ΔT=0.0)
+function response1(matpars, εtr::SVector{3,Float64}, εpl::SVector{3,Float64}, ΔT=0.0)
     ℂ = MaterialStiffness(Val{2}, matpars)
     αT = thermal_expansivity(Val{2}, matpars)
 	return ℂ * (εtr - αT.*ΔT), εpl
 end
 
-using LinearAlgebra, StaticArrays
-
-function response1(matpars, εtr::SVector{3,Float64}, εpl::SVector{3,Float64}, ΔT=0.0)
+function σ_eq(matpars, εtr::SVector{3,Float64}, εpl::SVector{3,Float64}, ΔT=0.0)
     E,ν,σy = matpars.E, matpars.ν, matpars.σy
     G  = E / (2*(1+ν))
     ℂ = MaterialStiffness(Val{2}, matpars)
@@ -15,22 +13,79 @@ function response1(matpars, εtr::SVector{3,Float64}, εpl::SVector{3,Float64}, 
     σtr = ℂ * (εtr - εpl - αT.*ΔT)
     p = (σtr[1] + σtr[2]) / 3.0
     s = σtr .- SVector(p, p, 0.0)
-    seq = sqrt(1.5 * (s[1]^2 + s[2]^2 + 2*s[3]^2) / 2)
-    f = seq - σy
-    if f <= 0
-        σ = σtr
-        εpltr = εpl
-    else
-        n = s / (sqrt(s[1]^2 + s[2]^2 + 2*s[3]^2))
-        Δγ = f / (3.0*G)
-        s_new = s - 2G * Δγ * n
-        σ = s_new .+ SVector(p, p, 0.0)
-        εpltr = εpl .+ Δγ * n
-    end
-
-    return σ, εpltr
+    #seq = sqrt(1.5 * (s[1]^2 + s[2]^2 + 2*s[3]^2) / 2)
+    return s
 end
 
+using LinearAlgebra, StaticArrays
+
+#function response(matpars, εtr::SVector{3,Float64}, εpl::SVector{3,Float64}, ΔT=0.0)
+#    E,ν,σy = matpars.E, matpars.ν, matpars.σy
+#    G  = E / (2*(1+ν))
+#    ℂ = MaterialStiffness(Val{2}, matpars)
+#    αT = thermal_expansivity(Val{2}, matpars)
+#    σtr = ℂ * (εtr - εpl - αT.*ΔT)
+#    p = (σtr[1] + σtr[2]) / 3.0
+#    s = σtr .- SVector(p, p, 0.0)
+#    seq = sqrt(1.5 * (s[1]^2 + s[2]^2 + 2*s[3]^2) / 2)
+#    f = seq - σy
+#    if f <= 0
+#        σ = σtr
+#        εpltr = εpl
+#    else
+#        n = s / (sqrt(s[1]^2 + s[2]^2 + 2*s[3]^2))
+#        Δγ = f / (3.0*G)
+#        s_new = s - 2G * Δγ * n
+#        σ = s_new .+ SVector(p, p, 0.0)
+#        εpltr = εpl .+ Δγ * n
+#    end
+#
+#    return σ, εpltr
+#end
+
+function response(matpars,
+                  εtr::SVector{3,Float64},
+                  εpl::SVector{3,Float64},
+                  ΔT = 0.0)
+
+    E, ν, σy = matpars.E, matpars.ν, matpars.σy
+
+    C  = MaterialStiffness(Val{2}, matpars)
+    αT = thermal_expansivity(Val{2}, matpars)
+
+    σtr = C*(εtr - εpl - αT .* ΔT)
+
+    σ11 = σtr[1]
+    σ22 = σtr[2]
+    τ12 = σtr[3]
+
+    seq = sqrt(
+        σ11^2 -
+        σ11*σ22 +
+        σ22^2 +
+        3.0*τ12^2
+    )
+
+    if seq <= σy + 1e-10
+        return σtr, εpl
+    end
+
+    p = (σ11 + σ22)/3.0
+
+    s11 = σ11 - p
+    s22 = σ22 - p
+    s12 = τ12
+
+    scale = σy / seq
+
+    σ = SVector(
+        scale*s11 + p,
+        scale*s22 + p,
+        scale*s12
+    )
+
+    return σ, εpl
+end
 
 @generated function grad(f::Function,σ::SVector{3,Float64})
 	exprs = Vector{Expr}()
@@ -49,8 +104,8 @@ end
 function ipStiffness(state, matpars, 𝐁, nodalU, εpl, detJ, w, ΔT=0.0)
 	𝐁tr = transpose(𝐁)
 	εtr = 𝐁*nodalU
-	#ℂnum = grad(x->response(matpars, x, εpl, ΔT), εtr)
-	ℂnum = MaterialStiffness(Val{2}, matpars)
+	ℂnum = grad(x->response(matpars, x, εpl, ΔT), εtr)
+	#ℂnum = MaterialStiffness(Val{2}, matpars)
 	dVw = detJ*w
 	return 𝐁tr*ℂnum*𝐁*dVw
 end
@@ -189,14 +244,16 @@ end
 	for ip in 1:NIPs
 		push!(body.args, quote
 			σe += elPost(𝐍s[$ip], state[$ip].σ[actt], detJs[$ip], wips[$ip])
+			σeeq += elPost(𝐍s[$ip], state[$ip].σ_eq[actt], detJs[$ip], wips[$ip])
 			εple += elPost(𝐍s[$ip], state[$ip].εpl[actt], detJs[$ip], wips[$ip])
 		end)
 	end
 	return quote
         σe = zero(SMatrix{NNODES,3,Float64,$NNODES3})
+        σeeq = zero(SMatrix{NNODES,3,Float64,$NNODES3})
         εple = zero(SMatrix{NNODES,3,Float64,$NNODES3})
         $body
-        return σe,εple
+        return σe,σeeq,εple
 	end
 end
 
@@ -215,6 +272,7 @@ function updateTrialStates!(::Type{LinearElasticity}, state::IPStateVars2D, matp
 	εtr = 𝐁*nodalU
 	εpl = actt>1 ? state.εpl[actt-1] : zeros(SVector{3,Float64})
 	state.σtr,state.εpltr = response(matpars, εtr, εpl)
+	state.σ_eq_tr = σ_eq(matpars, εtr, state.εpltr)
 	return nothing
 end
 

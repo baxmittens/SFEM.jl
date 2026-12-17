@@ -172,7 +172,9 @@ function _getfield(x,ind)
 end
 
 function plotField!(gridlayout, pdom, fieldname::Symbol, points, conn, timeslider, fieldmenu, global_colormap, colormap=reverse(cgrad(:RdBu)))
-	compdict = Dict("_1/xx"=>x->_getfield(x,1), "_2/yy"=>x->_getfield(x,2), "_3/xy"=>x->_getfield(x,3), "norm"=>x->map(norm,eachrow(x)))
+	_ppnormfun = s -> sqrt(1.5 * (s[1]^2 + s[2]^2 + 2*s[3]^2) / 2)
+	ppnormfun(s) = length(s)>2 ? _ppnormfun(s) : norm(s)
+	compdict = Dict("_1/xx"=>x->_getfield(x,1), "_2/yy"=>x->_getfield(x,2), "_3/xy"=>x->_getfield(x,3), "norm"=>x->map(ppnormfun,eachrow(x)))
 	globalcolormapdict = Dict{String,Any}()
 	for (k,fun) in compdict
 		maxval = maximum(map(ti->maximum(fun(pdom.postdata.timesteps[ti].pdat[fieldname])), 1:length(pdom.postdata.timesteps)))

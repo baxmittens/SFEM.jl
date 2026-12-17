@@ -76,8 +76,10 @@ end
 
 function MaterialStiffness(::Type{Val{2}}, matpars::MatPars)
 	E,ν = matpars.E, matpars.ν
-    fac = E/((1+ν)*(1-2*ν))
-	return fac*SMatrix{3,3,Float64,9}(1.0-ν,ν,0.,ν,1-ν,0.,0.,0.,(1.0-2.0*ν)/2.0)
+    #fac = E/((1+ν)*(1-2*ν))
+	#return fac*SMatrix{3,3,Float64,9}(1.0-ν,ν,0.,ν,1-ν,0.,0.,0.,(1.0-2.0*ν)/2.0)
+    fac = E/(1-ν^2)
+    return fac*SMatrix{3,3,Float64,9}(1.0,ν,0.,ν,1.0,0.,0.,0.,(1.0-ν)/2.0)
 end
 function thermal_conductivity(::Type{Val{2}}, matpars::MatPars)
     return SMatrix{2,2,Float64,4}(matpars.k_x,0.,0.,matpars.k_y)

@@ -11,7 +11,7 @@ import SFEM.Domains: ProcessDomain, Domain, solve!, setBCandUCMaps!, init_loadst
 using StaticArrays
 using LinearAlgebra
 
-plotting=true
+plotting=false
 
 ### Load mesh
 meshfilepath = "../models/2d/patchtest_tri6.msh"
@@ -40,7 +40,7 @@ nips_neumann = 4
 ElType = Tri{2,nnodes_element,nips,2*nnodes_element}
 ElLineType = Line{2,nnodes_neumann,nips_neumann,2*nnodes_neumann}
 # Time stepping
-ts = collect(0.0:1.0:1.0)
+ts = collect(0.0:1.0:2.0)
 nts = length(ts)
 # init state variables per nip and timestep
 states = [ElementStateVars2D(Val{nips},Val{nts}) for elinds in connectivity];
@@ -50,7 +50,7 @@ import SFEM.Elements: bodyforceM, bodyforceT
 bodyforceT(x, matpars, actt, ts=ts) = actt > 1 ? 10.0 : 0.0
 # Mechanic no body force
 ## Material 
-matpars = MatPars(7000.0, 450.0, 1e-5, 1e-5, 0.0, 50.0, 50.0, 0.0, 2.1e11, 0.3, Inf, 0)
+matpars = MatPars(7000.0, 450.0, 1e-5, 1e-5, 0.0, 50.0, 50.0, 0.0, 2.1e9, 0.3, Inf, 0)
 ## Create elements T->Tri3, M->Tri3
 els1 = ElType[Tri6(SMatrix{2,nnodes_element,Float64,2*nnodes_element}(nodes[elinds,1:2]'), SVector{nnodes_element,Int}(elinds), state, matpars, Val{nips}) for (i,(elinds,state)) in enumerate(zip(connectivity, states))];
 els2 = ElType[Tri6(SMatrix{2,nnodes_element,Float64,2*nnodes_element}(nodes[elinds,1:2]'), SVector{nnodes_element,Int}(elinds), state, matpars, Val{nips}) for (i,(elinds,state)) in enumerate(zip(connectivity, states))];
@@ -93,7 +93,7 @@ for el in els1
 end
 # Define boundary functions
 # Mechanics
-fun_neumann_M(x, actt, ts=ts) = actt > 1 ? SVector{2,Float64}(1000.0,0.0) : SVector{2,Float64}(0.0,0.0)
+fun_neumann_M(x, actt, ts=ts) = actt > 1 ? SVector{2,Float64}(100000.0,0.0) : SVector{2,Float64}(0.0,0.0)
 # Thermo
 #fun_neumann_T(x, actt, ts=ts) = x[2]*10.0
 fun_neumann_T(x, actt, ts=ts) = 0.0

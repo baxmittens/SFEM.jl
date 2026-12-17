@@ -38,12 +38,12 @@ nips_neumann = 6
 ElType = Tri{2,nnodes_element,nips,2*nnodes_element}
 ElLineType = Line{2,nnodes_neumann,nips_neumann,2*nnodes_neumann}
 # Time stepping
-ts = collect(0.0:1e4:3e4)
+ts = collect(0.0:1e4:10e4)
 nts = length(ts)
 # init state variables per nip and timestep
 states = [ElementStateVars2D(Val{nips},Val{nts}) for elinds in connectivity];
 ## Material 
-matpars = MatPars(7000.0, 450.0, 1e-5, 1e-5, 0.0, 50.0, 50.0, 0.0, 2.1e11, 0.3, 200.0, 0)
+matpars = MatPars(7000.0, 450.0, 1e-5, 1e-5, 0.0, 50.0, 50.0, 0.0, 2.1e9, 0.3, 200.0, 0)
 ## Create elements T->Tri3, M->Tri3
 els1 = ElType[Tri10(SMatrix{2,nnodes_element,Float64,2*nnodes_element}(nodes[elinds,1:2]'), SVector{nnodes_element,Int}(elinds), state, matpars, Val{nips}) for (i,(elinds,state)) in enumerate(zip(connectivity, states))];
 els2 = ElType[Tri10(SMatrix{2,nnodes_element,Float64,2*nnodes_element}(nodes[elinds,1:2]'), SVector{nnodes_element,Int}(elinds), state, matpars, Val{nips}) for (i,(elinds,state)) in enumerate(zip(connectivity, states))];
@@ -54,7 +54,7 @@ els2 = ElType[Tri10(SMatrix{2,nnodes_element,Float64,2*nnodes_element}(nodes[eli
 ## Dirichlet
 # Mechanics
 function dirichletM(ΔU, U, nodes, dofmap, actt)
-	ls = range(0,-0.1,nts)
+	ls = clamp.(range(0,-0.05,nts),-0.02,0.0)
 	Uval = ls[actt]
 	inds_left = findall(x->isapprox(x[1],0.0,atol=1e-9), eachrow(nodes))
 	inds_right = findall(x->isapprox(x[1],10.0,atol=1e-9), eachrow(nodes))
@@ -63,7 +63,7 @@ function dirichletM(ΔU, U, nodes, dofmap, actt)
 	right_bc_x = dofmap[1,inds_right]
 	right_bc_y = dofmap[2,inds_right]
 	ΔU[right_bc_y] .= (Uval .- U[right_bc_y])
-	return vcat(left_bc_x, left_bc_y, right_bc_x, right_bc_y)
+	return vcat(left_bc_x, left_bc_y, right_bc_y)
 	#return vcat(bottom_bc_y, left_bc_x)
 end
 # Thermo
@@ -93,7 +93,7 @@ for el in els1
 end
 # Define boundary functions
 # Mechanics
-fun_neumann_M(x, actt, ts=ts) = SVector{2,Float64}(0.0,-14000000.0)
+fun_neumann_M(x, actt, ts=ts) = SVector{2,Float64}(0.0,0.0)
 # Thermo
 fun_neumann_T(x, actt, ts=ts) = 10.0
 ###
@@ -110,7 +110,8 @@ linelasticity = ProcessDomain(LinearElasticity, nodes, connectivity, els1, dofma
 heatconduction = ProcessDomain(HeatConduction, nodes, connectivity, els2, dofmap2, nts, Val{1}, ElLineType, els_neumann=neumann_els_M, fun_neumann=fun_neumann_T)
 ###
 ### Create Domain
-dom = Domain((linelasticity,heatconduction), ts, dirichletM=dirichletM, dirichletT=dirichletT)
+#dom = Domain((linelasticity,heatconduction), ts, dirichletM=dirichletM, dirichletT=dirichletT)
+dom = Domain((linelasticity,), ts, dirichletM=dirichletM, dirichletT=dirichletT)
 ###
 ### Solve
 @time tsolve!(dom)
@@ -131,7 +132,7 @@ xStart = SVector{2,Float64}(1.0,0.0)
 xEnd = SVector{2,Float64}(1.0,1.0)
 nsamplepoints = 40
 valkeys_line = [:U_1, :U_2, :σ_1, :σ_2, :σ_3, :ΔT_1, :εpl_1, :εpl_2, :εpl_3]
-valkeys_dom = [[:U, :σ, :εpl],[:ΔT, :q]]
+valkeys_dom = [[:U, :σ, :εpl, :σ_eq],[:ΔT, :q]]
 
 f = Figure(size=(1600,900));
 controlview = f[1,1] = GridLayout()

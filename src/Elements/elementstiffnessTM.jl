@@ -48,11 +48,12 @@ function elStiffnessTM(el1::Tri{DIM, NNODES1, NIPs, DIMtimesNNodes1}, el2::Tri{D
 	return elStiffnessTM(Val{NIPs}, Val{NNODES1}, Val{NNODES2}, Val{DIM}, el1.state.state, el1.matpars, 𝐁s, 𝐍s, 𝐍sT, grad𝐍sT, nodalU, nodalT, nodalTm1, εpls, detJs, shapeFuns1. wips, Δt, X0s, actt)
 end
 
-function updateTrialStates!(::Type{LinearElasticity}, ::Type{HeatConduction}, state::IPStateVars2D, matpars, 𝐁, grad𝐍_temp, 𝐍_temp, nodalU, nodalT, actt)
+function updateTrialStates!(::Type{LinearElasticity}, ::Type{HeatConduction}, state::IPStateVars2D, matpars, 𝐁, grad𝐍_temp, 𝐍_temp, nodalU, nodalT, nodalTm1, actt)
 	εtr = 𝐁*nodalU
 	εpl = actt > 1 ? state.εpl[actt-1] : zeros(SVector{3,Float64})
 	ΔTtr = transpose(𝐍_temp)*nodalT
 	state.σtr,state.εpltr = response(matpars, εtr, εpl, ΔTtr)
+	state.σ_eq_tr = σ_eq(matpars, εtr, state.εpltr, ΔTtr)
 	𝐤 = thermal_conductivity(Val{2}, matpars)
 	state.qtr = 𝐤*transpose(grad𝐍_temp)*nodalT
 	return nothing
@@ -60,7 +61,7 @@ end
 
 function updateTrialStates!(::Type{LinearElasticity}, ::Type{HeatConduction}, el1::Tri{DIM, NNODES1, NIPs, DIMtimesNNodes1}, el2::Tri{DIM, NNODES2, NIPs, DIMtimesNNodes2}, dofmap1, dofmap2, U, shapeFuns1, shapeFuns2, actt) where {DIM, NNODES1, NNODES2, NIPs, DIMtimesNNodes1, DIMtimesNNodes2}
 	𝐁s, _, nodalU, _, _, _ = elStiffnessVals(el1, shapeFuns1.d𝐍s, shapeFuns1.𝐍s, el1.nodes, dofmap1, U, actt)
-	grad𝐍s, 𝐍s, nodalT, _, _, _ = elStiffnessTVals(el2, shapeFuns2.d𝐍s, shapeFuns2.𝐍s, el2.nodes, dofmap2, U, U, actt)
-	foreach((ipstate,𝐁, grad𝐍temp, 𝐍_temp)->updateTrialStates!(LinearElasticity, HeatConduction, ipstate, el1.matpars, 𝐁, grad𝐍temp, 𝐍_temp, nodalU, nodalT, actt), el1.state.state, 𝐁s, grad𝐍s, 𝐍s)
+	grad𝐍s, 𝐍s, nodalT, nodalTm1, _, _ = elStiffnessTVals(el2, shapeFuns2.d𝐍s, shapeFuns2.𝐍s, el2.nodes, dofmap2, U, U, actt)
+	foreach((ipstate,𝐁, grad𝐍temp, 𝐍_temp)->updateTrialStates!(LinearElasticity, HeatConduction, ipstate, el1.matpars, 𝐁, grad𝐍temp, 𝐍_temp, nodalU, nodalT, nodalTm1, actt), el1.state.state, 𝐁s, grad𝐍s, 𝐍s)
 	return nothing
 end

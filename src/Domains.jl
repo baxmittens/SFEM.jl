@@ -272,9 +272,10 @@ end
 
 function postSolve!(pdom::ProcessDomain{LinearElasticity, T}, U, actt) where {T}
 	elPosts = [elPost(el, pdom.shapeFuns, actt) for el in pdom.els];
-	assemblePost!(pdom.mma.σ, pdom.mma.εpl, pdom.els, elPosts, pdom.nnodes)
+	assemblePost!(pdom.mma.σ, pdom.mma.σ_eq, pdom.mma.εpl, pdom.els, elPosts, pdom.nnodes)
 	pdom.postdata.timesteps[actt].pdat[:U] .= transpose(U[pdom.dofmap])
 	pdom.postdata.timesteps[actt].pdat[:σ] .= pdom.MMat \ pdom.mma.σ
+	pdom.postdata.timesteps[actt].pdat[:σ_eq] .= pdom.MMat \ pdom.mma.σ_eq
 	pdom.postdata.timesteps[actt].pdat[:εpl] .= pdom.MMat \ pdom.mma.εpl
 	σ_avg_mat = pdom.postdata.timesteps[actt].pdat[:σ_avg]
 	@threads for i in 1:pdom.nels

@@ -118,21 +118,25 @@ end
 
 mutable struct IPStateVars2D
 	σ::Vector{SVector{3,Float64}}
+	σ_eq::Vector{SVector{3,Float64}}
 	εpl::Vector{SVector{3,Float64}}
 	q::Vector{SVector{2,Float64}}
 	σtr::SVector{3,Float64}
+	σ_eq_tr::SVector{3,Float64}
 	εpltr::SVector{3,Float64}
 	qtr::SVector{2,Float64}
 	MΔTtr::SVector{3,Float64}
 	function IPStateVars2D(::Type{Val{NTs}}) where {NTs}
 		σ = SVector{3,Float64}[SVector{3,Float64}(0.,0.,0.) for i in 1:NTs]
+		σ_eq = SVector{3,Float64}[SVector{3,Float64}(0.,0.,0.) for i in 1:NTs]
 		εpl = SVector{3,Float64}[SVector{3,Float64}(0.,0.,0.) for i in 1:NTs]
 		q = SVector{2,Float64}[SVector{2,Float64}(0.,0.) for i in 1:NTs]
-		return new(σ, εpl, q, SVector{3,Float64}(0.,0.,0.), SVector{3,Float64}(0.,0.,0.),SVector{2,Float64}(0.,0.), zeros(SVector{3,Float64}))
+		return new(σ, σ_eq, εpl, q, SVector{3,Float64}(0.,0.,0.), SVector{3,Float64}(0.,0.,0.), SVector{3,Float64}(0.,0.,0.),SVector{2,Float64}(0.,0.), zeros(SVector{3,Float64}))
 	end
 end
 function saveHistory!(ipstate::IPStateVars2D, actt)
 	ipstate.σ[actt] = ipstate.σtr
+	ipstate.σ_eq[actt] = ipstate.σ_eq_tr
 	ipstate.εpl[actt] = ipstate.εpltr
 	ipstate.q[actt] = ipstate.qtr
 	ipstate.σtr,ipstate.εpltr = zeros(SVector{3,Float64}),zeros(SVector{3,Float64})
@@ -216,7 +220,8 @@ include("./Elements/elementstiffnessTM.jl")
 function initStates!(::Type{LinearElasticity}, state::IPStateVars2D)
 	fill!(state.εpl,zeros(SVector{3,Float64}))
 	fill!(state.σ,zeros(SVector{3,Float64}))
-	state.σtr,state.εpltr = zeros(SVector{3,Float64}),zeros(SVector{3,Float64})
+	fill!(state.σ_eq,zeros(SVector{3,Float64}))
+	state.σtr,state.σ_eq_tr,state.εpltr = zeros(SVector{3,Float64}),zeros(SVector{3,Float64}),zeros(SVector{3,Float64})
 	return nothing
 end
 

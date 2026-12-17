@@ -117,7 +117,7 @@ dom = Domain((linelasticity,heatconduction), ts, dirichletM=dirichletM, dirichle
 ###
 
 ### Plotting
-plotting=false
+plotting=true
 if plotting
 using GLMakie
 import GeometryBasics

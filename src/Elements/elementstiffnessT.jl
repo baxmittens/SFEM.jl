@@ -13,7 +13,9 @@ function ipRintT(state, matpars, grad𝐍_temp, 𝐍_temp, nodalT, nodalTm1, det
 	c_p,ϱ = matpars.c_p,matpars.ϱ
 	dVw = detJ*w
 	MΔT = 1.0/Δt*ϱ*c_p*𝐍_temp*transpose(𝐍_temp)*(nodalT-nodalTm1)*dVw
+	#MΔT = 1.0/Δt*ϱ*c_p*𝐍_temp*transpose(𝐍_temp)*nodalT*dVw
 	q = grad𝐍_temp*𝐤*transpose(grad𝐍_temp)*nodalT*dVw
+	#q = grad𝐍_temp*𝐤*transpose(grad𝐍_temp)*(nodalT-nodalTm1)*dVw
 	qbar = 𝐍_temp*bodyforceT(X0, matpars, actt)*dVw
 	return MΔT+q-qbar
 end
@@ -111,15 +113,16 @@ function elPostT(el::Tri{DIM, NNODES, NIPs, DIMtimesNNodes}, shapeFuns, actt) wh
 	return elPostT(el, shapeFuns.d𝐍s, shapeFuns.𝐍s, el.nodes, shapeFuns.wips, actt)
 end
 
-function updateTrialStates!(::Type{HeatConduction}, state::IPStateVars2D, matpars, grad𝐍_temp, nodalT)
+function updateTrialStates!(::Type{HeatConduction}, state::IPStateVars2D, matpars, grad𝐍_temp, nodalT, nodalTm1)
 	𝐤 = thermal_conductivity(Val{2}, matpars)
 	state.qtr = 𝐤*transpose(grad𝐍_temp)*nodalT
-	state.MΔTtr = ϱ*c_p*𝐍*transpose(𝐍)*(nodalT-nodalTm1)
+	#state.qtr = 𝐤*transpose(grad𝐍_temp)*(nodalT-nodalTm1)
+	#state.MΔTtr = ϱ*c_p*𝐍*transpose(𝐍)*(nodalT-nodalTm1)
 	return nothing
 end
 
 function updateTrialStates!(::Type{HeatConduction}, el::Tri{DIM, NNODES, NIPs, DIMtimesNNodes}, dofmap, U, shapeFuns, actt) where {DIM, NNODES, NIPs, DIMtimesNNodes}
-	grad𝐍s, _, nodalT, _, _, _ = elStiffnessTVals(el, shapeFuns.d𝐍s, shapeFuns.𝐍s, el.nodes, dofmap, U, U, actt)
-	foreach((ipstate,grad𝐍)->updateTrialStates!(HeatConduction, ipstate, el.matpars,  grad𝐍, nodalT), el.state.state, grad𝐍s)
+	grad𝐍s, _, nodalT, nodalTm1, _, _ = elStiffnessTVals(el, shapeFuns.d𝐍s, shapeFuns.𝐍s, el.nodes, dofmap, U, U, actt)
+	foreach((ipstate,grad𝐍)->updateTrialStates!(HeatConduction, ipstate, el.matpars,  grad𝐍, nodalT, nodalTm1), el.state.state, grad𝐍s)
 	return nothing
 end

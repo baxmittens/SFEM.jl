@@ -242,14 +242,16 @@ function assembleMass!(I::Vector{Int}, J::Vector{Int}, V::Vector{Float64}, els::
     return sparse(I, J, V, ndofs, ndofs)
 end
 
-function assemblePost!(σ::Matrix{Float64}, εpl::Matrix{Float64}, els::Vector{T}, elMats::Vector{Tuple{SMatrix{N, M, Float64, NM}, SMatrix{N, M, Float64, NM}}}, ndofs) where {N,M,NM,T<:Tri}
+function assemblePost!(σ::Matrix{Float64}, σ_eq::Matrix{Float64}, εpl::Matrix{Float64}, els::Vector{T}, elMats::Vector{Tuple{SMatrix{N, M, Float64, NM}, SMatrix{N, M, Float64, NM}, SMatrix{N, M, Float64, NM}}}, ndofs) where {N,M,NM,T<:Tri}
     k = 1
     nels = length(els)
     fill!(σ,0.0)
+    fill!(σ_eq,0.0)
     fill!(εpl,0.0)
     @inbounds for (i,el) in enumerate(els)
         σ[el.inds,:] .+= elMats[i][1]
-        εpl[el.inds,:] .+= elMats[i][2]
+        σ_eq[el.inds,:] .+= elMats[i][2]
+        εpl[el.inds,:] .+= elMats[i][3]
     end
     return nothing
 end

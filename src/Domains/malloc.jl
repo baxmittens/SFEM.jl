@@ -4,6 +4,7 @@ struct ProcessDomainMalloc{ENNODES1,ENNODES2,ENNODESSQ}
 	Jm::Vector{Int}
 	Vm::Vector{Float64}
 	σ::Matrix{Float64}
+	σ_eq::Matrix{Float64}
 	εpl::Matrix{Float64}
 	q::Matrix{Float64}
 	elMMats::Vector{SMatrix{ENNODES1,ENNODES1,Float64,ENNODESSQ}}
@@ -14,11 +15,12 @@ struct ProcessDomainMalloc{ENNODES1,ENNODES2,ENNODESSQ}
 		Jm = Vector{Int}(undef, nnz_total_mass)
 		Vm = Vector{Float64}(undef, nnz_total_mass)
 		σ = zeros(Float64, nnodes, 3)
+		σ_eq = zeros(Float64, nnodes, 3)
 		εpl = zeros(Float64, nnodes, 3)
 		q = zeros(Float64, nnodes, 2)
 		elMMats = Vector{SMatrix{ennodes,ennodes,Float64,ennodes*ennodes}}(undef, nels)
 		elFn = Vector{SVector{ennodes_neumann,Float64}}(undef, nels_neumann)
-		return new{ennodes,ennodes_neumann,ennodes*ennodes}(Im,Jm,Vm,σ,εpl,q,elMMats,elFn)
+		return new{ennodes,ennodes_neumann,ennodes*ennodes}(Im,Jm,Vm,σ,σ_eq,εpl,q,elMMats,elFn)
 	end
 end
 
@@ -73,7 +75,8 @@ mutable struct PostDataTS
 		:U=>zeros(Float64, nnodes, 2),  
 		:σ=>zeros(Float64, nnodes, 3), 
 		:εpl=>zeros(Float64, nnodes, 3), 
-		:σ_avg=>zeros(Float64, nels, 3)
+		:σ_avg=>zeros(Float64, nels, 3),
+		:σ_eq=>zeros(Float64, nnodes, 3)
 		))
 	PostDataTS(::Type{HeatConduction}, nnodes, nels) = new(Dict{Symbol, Matrix{Float64}}(
 		:ΔT=>zeros(Float64, nnodes, 1),
