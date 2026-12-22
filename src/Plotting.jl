@@ -1,6 +1,10 @@
 using GLMakie
 using LinearAlgebra
 using Printf
+using StaticArrays
+import GeometryBasics
+import SFEM.Elements: Tri, globalToLocal
+import SFEM.Domains: ProcessDomain
 
 using NearestNeighbors
 function elementCoords(xPt::SVector{N,Float64}, pdom, kdtree_faces) where {N}
@@ -36,7 +40,7 @@ function sampleResult!(valDict, pdom::ProcessDomain{P, Tri{N,M,NIPs,NM}}, xStart
 	ntimessteps = length(pdom.postdata.timesteps)
 	nodes = pdom.nodes
 	shapeFuns,dshapeFuns = pdom.refel.shapeFuns,pdom.refel.dshapeFuns
-	kdtree_faces = KDTree(hcat(vcat(map(face->sum(map(faceind->nodes[faceind,:], face[1:3]),dims=1)./3, connectivity)...)...))
+	kdtree_faces = KDTree(hcat(vcat(map(face->sum(map(faceind->nodes[faceind,1:N], face[1:3]),dims=1)./3, connectivity)...)...))
 	xPts, pts = sampleLine2D(xStart, xEnd, nsamplepoints)
 	elCoords = Vector{Tuple{Int, SVector{2,Float64}}}(undef, nsamplepoints)
 	for (i,xPt) in enumerate(xPts)
@@ -171,14 +175,31 @@ function _getfield(x,ind)
 	end
 end
 
+# von Mises stress from the in-plane deviator (s11, s22, s12) with s33 = -(s11 + s22)
+_mises(s) = sqrt(1.5*(s[1]^2 + s[2]^2 + (s[1]+s[2])^2 + 2*s[3]^2))
+# equivalent plastic strain from (εpl11, εpl22, γpl12) with εpl33 = -(εpl11 + εpl22)
+_εpleq(e) = sqrt(2/3*(e[1]^2 + e[2]^2 + (e[1]+e[2])^2 + e[3]^2/2))
+
+# "norm" of a field: von Mises stress for stresses, equivalent strain for εpl, Euclidean norm otherwise.
+# The stresses use the stored deviator, since σ does not contain the out-of-plane component.
+function _getnorm(pdat, fieldname)
+	if fieldname in (:σ, :σ_eq)
+		return map(_mises, eachrow(pdat[:σ_eq]))
+	elseif fieldname in (:σ_avg, :σ_eq_avg)
+		return map(_mises, eachrow(pdat[:σ_eq_avg]))
+	elseif fieldname == :εpl
+		return map(_εpleq, eachrow(pdat[:εpl]))
+	else
+		return map(norm, eachrow(pdat[fieldname]))
+	end
+end
+
 function plotField!(gridlayout, pdom, fieldname::Symbol, points, conn, timeslider, fieldmenu, global_colormap, colormap=reverse(cgrad(:RdBu)))
-	_ppnormfun = s -> sqrt(1.5 * (s[1]^2 + s[2]^2 + 2*s[3]^2) / 2)
-	ppnormfun(s) = length(s)>2 ? _ppnormfun(s) : norm(s)
-	compdict = Dict("_1/xx"=>x->_getfield(x,1), "_2/yy"=>x->_getfield(x,2), "_3/xy"=>x->_getfield(x,3), "norm"=>x->map(ppnormfun,eachrow(x)))
+	compdict = Dict("_1/xx"=>x->_getfield(x[fieldname],1), "_2/yy"=>x->_getfield(x[fieldname],2), "_3/xy"=>x->_getfield(x[fieldname],3), "norm"=>x->_getnorm(x,fieldname))
 	globalcolormapdict = Dict{String,Any}()
 	for (k,fun) in compdict
-		maxval = maximum(map(ti->maximum(fun(pdom.postdata.timesteps[ti].pdat[fieldname])), 1:length(pdom.postdata.timesteps)))
-		minval = minimum(map(ti->minimum(fun(pdom.postdata.timesteps[ti].pdat[fieldname])), 1:length(pdom.postdata.timesteps)))
+		maxval = maximum(map(ti->maximum(fun(pdom.postdata.timesteps[ti].pdat)), 1:length(pdom.postdata.timesteps)))
+		minval = minimum(map(ti->minimum(fun(pdom.postdata.timesteps[ti].pdat)), 1:length(pdom.postdata.timesteps)))
 		if isapprox(minval,maxval, atol=1e-8)
 			globalcolormapdict[k] = (minval-1,maxval+1)
 		else
@@ -186,7 +207,7 @@ function plotField!(gridlayout, pdom, fieldname::Symbol, points, conn, timeslide
 		end
 	end
 	postData = map!(Observable{Any}(), fieldmenu.selection, timeslider.value) do field,ti
-		return compdict[field](pdom.postdata.timesteps[ti].pdat[fieldname])
+		return compdict[field](pdom.postdata.timesteps[ti].pdat)
 	end
 	ax = Axis(gridlayout[1,1], autolimitaspect = 1, title=string(fieldname))
 	cr = map!(Observable{Any}(), fieldmenu.selection, global_colormap) do field, gclrm
@@ -196,11 +217,71 @@ function plotField!(gridlayout, pdom, fieldname::Symbol, points, conn, timeslide
 			Makie.automatic
 		end
 	end
-	tch = mesh!(ax, points, hcat(conn...)', color=postData, colormap=colormap, shading=false, colorrange=cr)
+	if occursin("_avg", string(fieldname))
+		# element-wise values: duplicate the vertices of each triangle, so that colors are not interpolated
+		inds = reduce(vcat, conn)
+		nsub = length(conn) ÷ pdom.nels # subtriangles per element
+		meshpoints = map!(p->p[inds], Observable{Any}(), points)
+		meshfaces = collect(reshape(1:length(inds),3,:)')
+		meshcolor = map!(vals->repeat(vals, inner=3*nsub), Observable{Any}(), postData)
+	else
+		meshpoints, meshfaces, meshcolor = points, hcat(conn...)', postData
+	end
+	tch = mesh!(ax, meshpoints, meshfaces, color=meshcolor, colormap=colormap, shading=false, colorrange=cr)
 	Colorbar(gridlayout[1,2], tch, tickformat=vals->[@sprintf("%.2e", val) for val in vals])
 	return ax
 end
 
+
+# Figure with all results of a domain: fields on the left, values along the line xStart ... xEnd on the right.
+# valkeys_dom contains the fields of each process. They are plotted in one column per process or, with
+# fieldrows=true, in one row per process. With flipaxes=true, the position on the line is the vertical axis.
+function plotResults(dom; xStart, xEnd, nsamplepoints=500, 
+	valkeys_line=[:U_1, :U_2, :σ_1, :σ_2, :σ_3, :ΔT_1, :εpl_1, :εpl_2, :εpl_3], 
+	valkeys_dom=[[:U, :σ, :σ_avg, :εpl, :σ_eq],[:ΔT, :q]], flipaxes=true, fieldrows=false)
+	ts = dom.timesteps
+	f = Figure(size=(1600,900))
+	controlview = f[1,1] = GridLayout()
+	controlsubview = controlview[2,1] = GridLayout()
+	fieldmenu = Menu(controlsubview[1,1], options=["_1/xx", "_2/yy", "_3/xy", "norm"])
+	Label(controlsubview[1,2], text="global colormap:")
+	toggleclrmp = Toggle(controlsubview[1,3], active = true)
+	Label(controlsubview[1,4], text="show mesh:")
+	togglemesh = Toggle(controlsubview[1,5], active = false)
+	plotview = f[2,1] = GridLayout()
+	lineplotview = plotview[1,2] = GridLayout()
+	domplotview = plotview[1,1] = GridLayout()
+	if !fieldrows
+		colsize!(plotview, 1, Relative(4/5))
+	end
+	timeslider = Slider(controlview[1,1], range = 1:length(ts), startvalue=length(ts), update_while_dragging=false)
+	dispmult = Slider(controlsubview[1,6], range = [1,10,100,1000,2000,5000,10000,20000], startvalue=1, update_while_dragging=false)
+	timetext = map!(Observable{Any}(), timeslider.value) do i
+		return string(round(ts[i]/60/60/24/365.25,digits=2))
+	end
+	dispmultslidertext = map!(Observable{Any}(), dispmult.value) do val
+		return "disp. mult.=$val"
+	end
+	Label(controlview[1,2], text=timetext)
+	Label(controlsubview[1,7], text=dispmultslidertext)
+	plotLine!(lineplotview, valkeys_line, timeslider, dom, xStart, xEnd, nsamplepoints, flipaxes)
+	points = map(pdom->getPoints2f(pdom, timeslider, dispmult), dom.processes)
+	axhandles = Dict{Symbol, Any}()
+	for (i,(pdom,valkeys)) in enumerate(zip(dom.processes, valkeys_dom))
+		plotconn = plotConnectivity(pdom)
+		for (j,valk) in enumerate(valkeys)
+			gridpos = fieldrows ? domplotview[i,j] : domplotview[j,i]
+			axhandles[valk] = plotField!(gridpos, pdom, valk, points[i], plotconn, timeslider, fieldmenu, toggleclrmp.active)
+		end
+	end
+	faces = [GeometryBasics.TriangleFace(conn[1], conn[2], conn[3]) for conn in dom.processes[1].connectivity]
+	meshobs = map!(Observable{Any}(), points[1]) do p
+		GeometryBasics.Mesh(p, faces)
+	end
+	meshax = haskey(axhandles, :U) ? axhandles[:U] : axhandles[:ΔT]
+	wireframe!(meshax, meshobs, color = (:black, 0.75), linewidth = 0.5, transparency = true, visible=togglemesh.active)
+	return f
+end
 
 function facecolor(vertices,faces,facecolors)
 	v = zeros(size(faces,1)*3,2)

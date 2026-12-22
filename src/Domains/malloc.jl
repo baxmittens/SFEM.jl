@@ -76,6 +76,7 @@ mutable struct PostDataTS
 		:σ=>zeros(Float64, nnodes, 3), 
 		:εpl=>zeros(Float64, nnodes, 3), 
 		:σ_avg=>zeros(Float64, nels, 3),
+		:σ_eq_avg=>zeros(Float64, nels, 3),
 		:σ_eq=>zeros(Float64, nnodes, 3)
 		))
 	PostDataTS(::Type{HeatConduction}, nnodes, nels) = new(Dict{Symbol, Matrix{Float64}}(

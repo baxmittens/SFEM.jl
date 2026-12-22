@@ -1,43 +1,19 @@
 using SparseArrays
 
+# Position of each element matrix entry in the nonzeros of Kglob. The row indices are sorted within
+# each column, so a binary search in the column is sufficient.
 function build_index_mapping!(dom::Domain)
-    I, J, A = dom.mma.I, dom.mma.J, first(dom.mma.Kglob)
-    idxmap = dom.mma.idxmap
-    colptr, rowval = A.colptr, A.rowval
-    nnz_total = length(I)
-
-    lookup = Dict{UInt64, Int}()
-    sizehint!(lookup, length(rowval))
-
-    @inbounds for col in 1:size(A,2)
-        for p in colptr[col]:(colptr[col+1]-1)
-            key = (UInt64(rowval[p]) << 32) | UInt64(col)
-            lookup[key] = p
-        end
-    end
-
-    @threads for k in 1:nnz_total
-        @inbounds key = (UInt64(I[k]) << 32) | UInt64(J[k])
-        @inbounds idxmap[k] = lookup[key]
-    end
-
+    build_index_mapping!(dom.mma.idxmap, dom.mma.I, dom.mma.J, first(dom.mma.Kglob))
     return nothing
 end
-
-#function build_index_mapping!(dom::Domain)
-#    I, J, A = dom.mma.I, dom.mma.J, first(dom.mma.Kglob)
-#    nnz_total = length(I)
-#    lookup = Dict{Tuple{Int,Int},Int}()
-#    for col in 1:size(A,2)
-#        for p in A.colptr[col]:(A.colptr[col+1]-1)
-#            lookup[(A.rowval[p], col)] = p
-#        end
-#    end
-#    for k in 1:nnz_total
-#        dom.mma.idxmap[k] = lookup[(I[k], J[k])]
-#    end
-#    return nothing
-#end
+function build_index_mapping!(idxmap::Vector{Int}, I::Vector{Int}, J::Vector{Int}, A::SparseMatrixCSC)
+    colptr, rowval = A.colptr, A.rowval
+    @threads for k in eachindex(idxmap)
+        @inbounds col = J[k]
+        @inbounds idxmap[k] = searchsortedfirst(rowval, I[k], colptr[col], colptr[col+1]-1, Base.Order.Forward)
+    end
+    return nothing
+end
 
 @generated function _dofmap(::Type{Val{DIM}}, ::Type{Val{NNODES2}}, dofmap, elinds) where {DIM,NNODES2}
     @assert isapprox(round(NNODES2/DIM), NNODES2/DIM)
@@ -64,8 +40,8 @@ function assemble!(mma::DomainMalloc, dofmap::Matrix{Int}, els::Vector{T1}, els_
         @inbounds Rint = elMats[i][2]
         eldofs = _dofmap(Val{DOFMAPDIM1}, Val{N}, dofmap, el.inds)
         k = (i-1)*NN + 1
-        @simd for a in 1:N
-            @inbounds for b in 1:N
+        @inbounds for b in 1:N
+            for a in 1:N
                 I[k] = eldofs[a]
                 J[k] = eldofs[b]
                 V[k] = Ke[a, b]
@@ -83,7 +59,8 @@ function assemble!(mma::DomainMalloc, dofmap::Matrix{Int}, els::Vector{T1}, els_
 end
 
 function assemble!(Kglob::SparseMatrixCSC, mma::DomainMalloc, dofmap::Matrix{Int}, els::Vector{T1}, els_neumann::Vector{T2}, elMats::Vector{Tuple{SMatrix{N, N, Float64, NN}, SVector{N, Float64}}}, elFN::Vector{SVector{M,Float64}}, ::Type{Val{DOFMAPDIM1}}) where {N,M,NN,T1<:Tri,T2,DOFMAPDIM1}
-    Kglob.nzval .= 0.0
+    nzval, idxmap = Kglob.nzval, mma.idxmap
+    fill!(nzval,0.0)
     I, J, V, F = mma.I, mma.J, mma.V, mma.F
     nels = length(els)
     fill!(F,0.0)
@@ -94,9 +71,9 @@ function assemble!(Kglob::SparseMatrixCSC, mma::DomainMalloc, dofmap::Matrix{Int
         @inbounds Rint = elMats[i][2]
         eldofs = _dofmap(Val{DOFMAPDIM1}, Val{N}, dofmap, el.inds)
         k = (i-1)*NN + 1
-        @simd for a in 1:N
-            @inbounds for b in 1:N
-                Kglob.nzval[mma.idxmap[k]] += Ke[a, b]
+        @inbounds for b in 1:N
+            for a in 1:N
+                nzval[idxmap[k]] += Ke[a, b]
                 k += 1
             end
         end
@@ -153,8 +130,8 @@ function assemble!(mma::DomainMalloc, dofmap1::Matrix{Int}, dofmap2::Matrix{Int}
         @inbounds Rint = elMats[i][2]
         eldofs = _dofmap(Val{2}, Val{N}, dofmap1, dofmap2, el1.inds, el2.inds)
         k = (i-1)*NN + 1
-        @simd for a in 1:N
-            @inbounds for b in 1:N
+        @inbounds for b in 1:N
+            for a in 1:N
                 I[k] = eldofs[a]
                 J[k] = eldofs[b]
                 V[k] = Ke[a, b]
@@ -177,7 +154,8 @@ function assemble!(mma::DomainMalloc, dofmap1::Matrix{Int}, dofmap2::Matrix{Int}
 end
 
 function assemble!(Kglob::SparseMatrixCSC, mma::DomainMalloc, dofmap1::Matrix{Int}, dofmap2::Matrix{Int}, els1::Vector{T1}, els2::Vector{T2}, els_neumann1::Vector{T3}, els_neumann2::Vector{T4}, elMats::Vector{Tuple{SMatrix{N, N, Float64, NN}, SVector{N, Float64}}}, elFN1::Vector{SVector{M1,Float64}}, elFN2::Vector{SVector{M2,Float64}}) where {N,NN,M1,M2,T1<:Tri,T2<:Tri,T3,T4}
-    Kglob.nzval .= 0.0
+    nzval, idxmap = Kglob.nzval, mma.idxmap
+    fill!(nzval,0.0)
     I, J, V, F = mma.I, mma.J, mma.V, mma.F
     nels = length(els1)
     fill!(F,0.0)
@@ -189,9 +167,9 @@ function assemble!(Kglob::SparseMatrixCSC, mma::DomainMalloc, dofmap1::Matrix{In
         @inbounds Rint = elMats[i][2]
         eldofs = _dofmap(Val{2}, Val{N}, dofmap1, dofmap2, el1.inds, el2.inds)
         k = (i-1)*NN + 1
-        @simd for a in 1:N
-            @inbounds for b in 1:N
-                Kglob.nzval[mma.idxmap[k]] += Ke[a, b]
+        @inbounds for b in 1:N
+            for a in 1:N
+                nzval[idxmap[k]] += Ke[a, b]
                 k += 1
             end
         end
@@ -230,8 +208,8 @@ function assembleMass!(I::Vector{Int}, J::Vector{Int}, V::Vector{Float64}, els::
         @inbounds el = els[i]
         @inbounds Me  = elMats[i]
         k = (i-1)*NN + 1 
-        @simd for a in 1:N
-            @inbounds for b in 1:N
+        @inbounds for b in 1:N
+            for a in 1:N
                 I[k] = el.inds[a]
                 J[k] = el.inds[b]
                 V[k] = Me[a, b]

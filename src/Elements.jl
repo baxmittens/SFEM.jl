@@ -151,6 +151,7 @@ mutable struct ElementStateVars2D{NIPs}
 	end
 end
 σ_avg(state::ElementStateVars2D{NIPs}, actt::Int) where {NIPs} = ntuple(i->sum(ntuple(ip->state.state[ip].σ[actt][i], NIPs))/NIPs, 3)
+σ_eq_avg(state::ElementStateVars2D{NIPs}, actt::Int) where {NIPs} = ntuple(i->sum(ntuple(ip->state.state[ip].σ_eq[actt][i], NIPs))/NIPs, 3)
 
 struct MatPars
 	ϱ::Float64
@@ -185,6 +186,7 @@ _NIPs(el::Tri{DIM, NNODES, NIPs, DIMtimesNNodes}) where {DIM, NNODES, NIPs, DIMt
 dim(el::Tri) = 2
 nnodes(el::Tri{DIM, NNODES, NIPs, DIMtimesNNodes}) where {DIM, NNODES, NIPs, DIMtimesNNodes} = NNODES
 σ_avg(el::C, actt::Int) where {C<:GenericElement} = σ_avg(el.state, actt)
+σ_eq_avg(el::C, actt::Int) where {C<:GenericElement} = σ_eq_avg(el.state, actt)
 RefEl(::Type{Tri{DIM, 3, NIPs, DIMtimesNNodes}}) where {DIM, NIPs, DIMtimesNNodes} = Tri3Ref()
 RefEl(::Type{Tri{DIM, 6, NIPs, DIMtimesNNodes}}) where {DIM, NIPs, DIMtimesNNodes} = Tri6Ref()
 RefEl(::Type{Tri{DIM, 10, NIPs, DIMtimesNNodes}}) where {DIM, NIPs, DIMtimesNNodes} = Tri10Ref()
@@ -237,7 +239,7 @@ function initStates!(::Type{LinearElasticity}, el::Tri{DIM, NNODES, NIPs, DIMtim
 end
 
 function initStates!(::Type{HeatConduction}, el::Tri{DIM, NNODES, NIPs, DIMtimesNNodes}) where {DIM, NNODES, NIPs, DIMtimesNNodes}
-	foreach(ipstate->initStates!(LinearElasticity, ipstate), el.state.state)
+	foreach(ipstate->initStates!(HeatConduction, ipstate), el.state.state)
 	return nothing
 end
 

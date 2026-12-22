@@ -8,5 +8,6 @@ module SFEM
 	include("./IntegrationRules.jl")
 	include("./MeshReader.jl")
 	include("./Domains.jl")
+	include("./Setup.jl")
 
 end #module SFEM

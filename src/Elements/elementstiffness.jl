@@ -1,99 +1,10 @@
-
-function response1(matpars, εtr::SVector{3,Float64}, εpl::SVector{3,Float64}, ΔT=0.0)
-    ℂ = MaterialStiffness(Val{2}, matpars)
-    αT = thermal_expansivity(Val{2}, matpars)
-	return ℂ * (εtr - αT.*ΔT), εpl
-end
-
-function σ_eq(matpars, εtr::SVector{3,Float64}, εpl::SVector{3,Float64}, ΔT=0.0)
-    E,ν,σy = matpars.E, matpars.ν, matpars.σy
-    G  = E / (2*(1+ν))
-    ℂ = MaterialStiffness(Val{2}, matpars)
-    αT = thermal_expansivity(Val{2}, matpars)
-    σtr = ℂ * (εtr - εpl - αT.*ΔT)
-    p = (σtr[1] + σtr[2]) / 3.0
-    s = σtr .- SVector(p, p, 0.0)
-    #seq = sqrt(1.5 * (s[1]^2 + s[2]^2 + 2*s[3]^2) / 2)
-    return s
-end
-
-using LinearAlgebra, StaticArrays
-
-#function response(matpars, εtr::SVector{3,Float64}, εpl::SVector{3,Float64}, ΔT=0.0)
-#    E,ν,σy = matpars.E, matpars.ν, matpars.σy
-#    G  = E / (2*(1+ν))
-#    ℂ = MaterialStiffness(Val{2}, matpars)
-#    αT = thermal_expansivity(Val{2}, matpars)
-#    σtr = ℂ * (εtr - εpl - αT.*ΔT)
-#    p = (σtr[1] + σtr[2]) / 3.0
-#    s = σtr .- SVector(p, p, 0.0)
-#    seq = sqrt(1.5 * (s[1]^2 + s[2]^2 + 2*s[3]^2) / 2)
-#    f = seq - σy
-#    if f <= 0
-#        σ = σtr
-#        εpltr = εpl
-#    else
-#        n = s / (sqrt(s[1]^2 + s[2]^2 + 2*s[3]^2))
-#        Δγ = f / (3.0*G)
-#        s_new = s - 2G * Δγ * n
-#        σ = s_new .+ SVector(p, p, 0.0)
-#        εpltr = εpl .+ Δγ * n
-#    end
-#
-#    return σ, εpltr
-#end
-
-function response(matpars,
-                  εtr::SVector{3,Float64},
-                  εpl::SVector{3,Float64},
-                  ΔT = 0.0)
-
-    E, ν, σy = matpars.E, matpars.ν, matpars.σy
-
-    C  = MaterialStiffness(Val{2}, matpars)
-    αT = thermal_expansivity(Val{2}, matpars)
-
-    σtr = C*(εtr - εpl - αT .* ΔT)
-
-    σ11 = σtr[1]
-    σ22 = σtr[2]
-    τ12 = σtr[3]
-
-    seq = sqrt(
-        σ11^2 -
-        σ11*σ22 +
-        σ22^2 +
-        3.0*τ12^2
-    )
-
-    if seq <= σy + 1e-10
-        return σtr, εpl
-    end
-
-    p = (σ11 + σ22)/3.0
-
-    s11 = σ11 - p
-    s22 = σ22 - p
-    s12 = τ12
-
-    scale = σy / seq
-
-    σ = SVector(
-        scale*s11 + p,
-        scale*s22 + p,
-        scale*s12
-    )
-
-    return σ, εpl
-end
-
 @generated function grad(f::Function,σ::SVector{3,Float64})
 	exprs = Vector{Expr}()
 	for j = 1:3
 		push!(exprs, :((f(σ+αs[:,$j])[1]-fσ)./h))
 	end
 	return quote
-		h = 10.0^-8
+		h = 10.0^-12
 		αs = SMatrix{3,3,Float64,9}(LinearAlgebra.I)*h
 		fσ = f(σ)[1]
 		σs = $(Expr(:tuple, exprs...))
@@ -101,13 +12,81 @@ end
 	end
 end
 
+function response1(matpars, εtr::SVector{3,Float64}, εpl::SVector{3,Float64}, ΔT=0.0)
+    ℂ = MaterialStiffness(Val{2}, matpars)
+    αT = thermal_expansivity(Val{2}, matpars)
+	return ℂ * (εtr - αT.*ΔT), εpl
+end
+
+using LinearAlgebra, StaticArrays
+
+# Plane strain (ε33 = 0), von Mises plasticity without hardening.
+# Strains are stored as (ε11, ε22, γ12). J2 flow is volume preserving, so the out-of-plane
+# plastic strain needs no storage: εpl33 = -(εpl11 + εpl22).
+
+# Pressure p, deviator (s11, s22, s12) and von Mises stress of the stress belonging to the
+# elastic strain εtr - εpl - εth, including the out-of-plane components
+function elasticStress(matpars, εtr::SVector{3,Float64}, εpl::SVector{3,Float64}, ΔT=0.0)
+    E, ν = matpars.E, matpars.ν
+    G = E/(2*(1+ν))
+    K = E/(3*(1-2*ν))
+    e11 = εtr[1] - εpl[1] - matpars.α_Tx*ΔT
+    e22 = εtr[2] - εpl[2] - matpars.α_Ty*ΔT
+    e33 = εpl[1] + εpl[2] - matpars.α_Tz*ΔT
+    γ12 = εtr[3] - εpl[3]
+    evol = e11 + e22 + e33
+    s = SVector{3,Float64}(2*G*(e11-evol/3), 2*G*(e22-evol/3), G*γ12)
+    s33 = -(s[1] + s[2])
+    seq = sqrt(1.5*(s[1]^2 + s[2]^2 + s33^2 + 2*s[3]^2))
+    return K*evol, s, seq
+end
+
+# In-plane components of the stress deviator (s33 = -(s11 + s22)); εpl is the updated plastic strain
+function σ_eq(matpars, εtr::SVector{3,Float64}, εpl::SVector{3,Float64}, ΔT=0.0)
+    return elasticStress(matpars, εtr, εpl, ΔT)[2]
+end
+
+# Radial return; returns the stress and the updated plastic strain
+function response(matpars, εtr::SVector{3,Float64}, εpl::SVector{3,Float64}, ΔT=0.0)
+    σy = matpars.σy
+    p, s, seq = elasticStress(matpars, εtr, εpl, ΔT)
+    m = SVector{3,Float64}(1.0, 1.0, 0.0)
+    if seq <= σy
+        return s + p*m, εpl
+    end
+    G = matpars.E/(2*(1+matpars.ν))
+    Δλ = (seq - σy)/(3*G)
+    # factor 2 on the shear component, since γ12 = 2ε12
+    Δεpl = 1.5*Δλ/seq*SVector{3,Float64}(s[1], s[2], 2*s[3])
+    return σy/seq*s + p*m, εpl + Δεpl
+end
+
+# Consistent (algorithmic) tangent dσ/dεtr of response
+function materialTangent(matpars, εtr::SVector{3,Float64}, εpl::SVector{3,Float64}, ΔT=0.0)
+    σy = matpars.σy
+    _, s, seq = elasticStress(matpars, εtr, εpl, ΔT)
+    # At the start of a load step, all points that yielded before lie exactly on the yield surface.
+    # Without the tolerance, round-off decides there between elastic and (singular) plastic tangent.
+    if seq <= σy*(1+1e-8)
+        return MaterialStiffness(Val{2}, matpars)
+    end
+    E, ν = matpars.E, matpars.ν
+    G = E/(2*(1+ν))
+    K = E/(3*(1-2*ν))
+    m = SVector{3,Float64}(1.0, 1.0, 0.0)
+    mm = m*transpose(m)
+    Idev = SMatrix{3,3,Float64,9}(1.0,0.,0.,0.,1.0,0.,0.,0.,0.5) - mm/3
+    n = sqrt(1.5)/seq*s # s/|s|
+    return K*mm + 2*G*σy/seq*(Idev - n*transpose(n))
+end
+
 function ipStiffness(state, matpars, 𝐁, nodalU, εpl, detJ, w, ΔT=0.0)
 	𝐁tr = transpose(𝐁)
 	εtr = 𝐁*nodalU
-	ℂnum = grad(x->response(matpars, x, εpl, ΔT), εtr)
-	#ℂnum = MaterialStiffness(Val{2}, matpars)
+	ℂ = materialTangent(matpars, εtr, εpl, ΔT)
+	#ℂ = grad(x->response(matpars, x, εpl, ΔT), εtr)
 	dVw = detJ*w
-	return 𝐁tr*ℂnum*𝐁*dVw
+	return 𝐁tr*ℂ*𝐁*dVw
 end
 
 function ipRint(state, matpars, 𝐁, 𝐍, nodalU, εpl, detJ, w, X0, actt, ΔT=0.0)

@@ -22,7 +22,7 @@ In the terminal
 ```
 git clone https://github.com/baxmittens/SFEM.jl.git
 cd SFEM.jl/test
-julia
+julia -t auto
 ```
 
 In Julia
@@ -30,6 +30,15 @@ In Julia
 include("install.jl") # takes some minutes
 include("beam_medium_p3p1.jl")
 ```
+
+## Examples
+
+The examples in `test` only contain what distinguishes them: mesh, time steps, loads and processes. `p2p1` means quadratic shape functions for the displacements and linear ones for the temperature. Set `plotting = false` to skip the plot.
+
+- `test/common/common.jl`: imports and helpers for all examples
+- `test/common/beam.jl`, `benvasim.jl`, `patchtest.jl`: material and boundary conditions of each group of examples
+- `src/Setup.jl`: elements, dofmaps and processes from a mesh (`createStates`, `createProcess`)
+- `src/Plotting.jl`: `plotResults`
 
 ## Output
 <img width="1539" height="839" alt="image" src="https://github.com/user-attachments/assets/b0090a34-c5b2-4af1-ad20-494bf5e183dd" />

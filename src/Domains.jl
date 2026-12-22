@@ -7,7 +7,7 @@ using LinearAlgebra
 using Printf
 import ..MeshReader: GmshMesh
 import ..Elements: GenericRefElement, GenericElement, EvaluatedShapeFunctions, dim, elStiffness, elStiffnessTM, elStiffnessT, saveHistory!, 
-	Tri, Tri3, Tri6, Tri10, elMass, elPost, elPostT, updateTrialStates!, initStates!, σ_avg, RefEl, flatten_tuple, _NIPs, elFM, elFT
+	Tri, Tri3, Tri6, Tri10, elMass, elPost, elPostT, updateTrialStates!, initStates!, σ_avg, σ_eq_avg, RefEl, flatten_tuple, _NIPs, elFM, elFT
 import ..IntegrationRules: gaussSimplex
 import ...SFEM: Process, LinearElasticity, HeatConduction
 
@@ -119,6 +119,7 @@ function setBCandUCMaps!(dom::Domain)
 	empty!(dom.ucmap)
 	empty!(dom.cmap)
 	foreach(pdom->setBCandCMap!(dom, pdom, dom.actt), dom.processes)
+	unique!(dom.cmap) # corner nodes belong to several boundaries
 	append!(dom.ucmap, setdiff(1:dom.ndofs, dom.cmap))
 	resize!(dom.mma.Ftmp, length(dom.ucmap))
 	return nothing
@@ -192,16 +193,21 @@ function integrate!(dom::Domain{Tuple{PD}}) where {PD}
 	return nothing
 end
 
-function solve!(dom::Domain)
-	ucmap,cmap = dom.ucmap, dom.cmap
+function assembleSystem!(dom::Domain)
 	t1 = time()
 	integrate!(dom)
 	t2 = time()
 	println("Integrating element matrices took $(round(t2-t1,digits=8)) seconds")
-	Kglob = assemble!(dom)
+	assemble!(dom)
 	t3 = time()
 	println("Assembling blfs and lfs took $(round(t3-t2,digits=8)) seconds")
+	return nothing
+end
 
+function solveSystem!(dom::Domain)
+	ucmap,cmap = dom.ucmap, dom.cmap
+	t1 = time()
+	Kglob = first(dom.mma.Kglob)
 	F,ΔU,U,Ftmp = dom.mma.F,dom.mma.ΔU,dom.mma.U,dom.mma.Ftmp
 	mul!(Ftmp, Kglob[ucmap, cmap], ΔU[cmap])
 	Ftmp .= F[ucmap] .- Ftmp
@@ -216,12 +222,48 @@ function solve!(dom::Domain)
 	end
 	ΔU[ucmap] .= luKglob \ Ftmp
 	
-	t4 = time()
-	println("Solving the linear system took $(round(t4-t3,digits=8)) seconds")
-	percsolver =  @sprintf("%.2f", (t4-t3)/(t4-t1)*100)
-	@info "Solver time: $percsolver%"
+	println("Solving the linear system took $(round(time()-t1,digits=8)) seconds")
 	U .+= ΔU
 	return nothing
+end
+
+function solve!(dom::Domain)
+	assembleSystem!(dom)
+	solveSystem!(dom)
+	return nothing
+end
+
+# Sum of squares of the element residual vectors for the element dofs in eldofs
+function sumabs2Rint(elMats::Vector{Tuple{SMatrix{N, N, Float64, NN}, SVector{N, Float64}}}, eldofs) where {N,NN}
+	s = 0.0
+	for elMat in elMats
+		Rint = elMat[2]
+		for i in eldofs
+			@inbounds s += Rint[i]^2
+		end
+	end
+	return s
+end
+
+# Out-of-balance forces at the free dofs relative to the size of the element forces for the last
+# assembled state. Forces and heat flows have different units, so each process is measured on its
+# own and the largest value is returned.
+function relativeResidual(dom::Domain)
+	F = dom.mma.F
+	isfree = trues(dom.ndofs)
+	isfree[dom.cmap] .= false
+	relres = 0.0
+	offset = 0
+	for pdom in dom.processes
+		ndofs_el = size(pdom.dofmap,1)*length(pdom.els[1].inds)
+		res = sqrt(sum(dof->isfree[dof] ? F[dof]^2 : 0.0, pdom.dofmap))
+		ref = sqrt(sumabs2Rint(dom.mma.elMats, offset+1:offset+ndofs_el))
+		if res > 0.0 || isnan(res)
+			relres = max(relres, res/ref)
+		end
+		offset += ndofs_el
+	end
+	return relres
 end
 
 function updateTrialStates!(pdom::ProcessDomain{LinearElasticity, T1, T2, E, E2, D}, dom::Domain) where {T1,T2,E,E2,D}
@@ -278,9 +320,11 @@ function postSolve!(pdom::ProcessDomain{LinearElasticity, T}, U, actt) where {T}
 	pdom.postdata.timesteps[actt].pdat[:σ_eq] .= pdom.MMat \ pdom.mma.σ_eq
 	pdom.postdata.timesteps[actt].pdat[:εpl] .= pdom.MMat \ pdom.mma.εpl
 	σ_avg_mat = pdom.postdata.timesteps[actt].pdat[:σ_avg]
+	σ_eq_avg_mat = pdom.postdata.timesteps[actt].pdat[:σ_eq_avg]
 	@threads for i in 1:pdom.nels
 		el = pdom.els[i]
 		σ_avg_mat[i,:] .= σ_avg(el, actt)
+		σ_eq_avg_mat[i,:] .= σ_eq_avg(el, actt)
 	end
 	return nothing
 end
@@ -317,18 +361,27 @@ end
 
 function newtonraphson!(dom::Domain)
 	init_loadstep!(dom)
-	normdU = Inf
 	numit = 0
 	str = "\nconvergence history"
 	@info "Start Newton-Raphson iteration"
-	while normdU>1e-8 && numit < 10
+	while numit < 10
+		assembleSystem!(dom)
+		# The first iteration applies the Dirichlet values and always has to be solved. After that, the
+		# residual shows convergence without another factorization. It cannot get small relative to the
+		# element forces if these vanish (e.g. free thermal expansion), then normdU decides.
+		if numit > 0
+			relres = relativeResidual(dom)
+			str *= @sprintf(", residual = %.4e", relres)
+			relres <= 1e-10 && break
+		end
 		@info "Newton-Raphson iteration $(numit+1)"
-		solve!(dom)
+		solveSystem!(dom)
 		normdU = norm(dom.mma.ΔU)
 		fill!(dom.mma.ΔU,0.0)
 		strnormdU = @sprintf("%.4e", normdU) 
 		str *= "\nstep $(numit+1): normdU = $strnormdU"
 		numit += 1
+		normdU <= 1e-8 && break
 	end
 	println(str)
 	println()

@@ -76,16 +76,17 @@ end
 
 function MaterialStiffness(::Type{Val{2}}, matpars::MatPars)
 	E,ν = matpars.E, matpars.ν
-    #fac = E/((1+ν)*(1-2*ν))
-	#return fac*SMatrix{3,3,Float64,9}(1.0-ν,ν,0.,ν,1-ν,0.,0.,0.,(1.0-2.0*ν)/2.0)
-    fac = E/(1-ν^2)
-    return fac*SMatrix{3,3,Float64,9}(1.0,ν,0.,ν,1.0,0.,0.,0.,(1.0-ν)/2.0)
+    # plane strain
+    fac = E/((1+ν)*(1-2*ν))
+    return fac*SMatrix{3,3,Float64,9}(1.0-ν,ν,0.,ν,1.0-ν,0.,0.,0.,(1.0-2.0*ν)/2.0)
 end
 function thermal_conductivity(::Type{Val{2}}, matpars::MatPars)
     return SMatrix{2,2,Float64,4}(matpars.k_x,0.,0.,matpars.k_y)
 end
 function thermal_expansivity(::Type{Val{2}}, matpars::MatPars)
-   return SVector{3,Float64}(matpars.α_Tx,matpars.α_Ty,0.0)
+    # plane strain: the suppressed out-of-plane expansion acts in-plane via ν
+    ν,α_Tz = matpars.ν,matpars.α_Tz
+    return SVector{3,Float64}(matpars.α_Tx+ν*α_Tz,matpars.α_Ty+ν*α_Tz,0.0)
 end
 
 @generated function Jacobis(elX0::SMatrix{DIM,NNODES,Float64,DIMtimesNNodes}, d𝐍s::NTuple{NIPs, SMatrix{NNODES,DIM2,Float64,DIM2timesNNodes}}) where {DIM,DIM2,NNODES, DIMtimesNNodes,DIM2timesNNodes, NIPs}
