@@ -20,3 +20,9 @@ Line(4) = {4, 1};
 Curve Loop(1) = {1, 2, 3, 4};
 Plane Surface(1) = {1};
 Physical Surface("domain") = {1};
+
+// Ränder, wählbar über ihren Namen (createProcess(..., boundary="right"))
+Physical Curve("bottom", 101) = {1};
+Physical Curve("right", 102) = {2};
+Physical Curve("top", 103) = {3};
+Physical Curve("left", 104) = {4};

@@ -27,19 +27,17 @@ end
 bodyforceT(x, matpars, actt) = actt < 2 ? 0.0 : canisterSource(matpars, ts[actt]::Float64)
 
 ## Boundary conditions
-function benvasimDirichletM(ΔU, U, nodes, dofmap, actt)
-	bottom_bc_y = dofmap[2,nodesAt(nodes, 2, -100.0)]
-	left_bc_x = dofmap[1,nodesAt(nodes, 1, -25.0)]
-	right_bc_x = dofmap[1,nodesAt(nodes, 1, 25.0)]
-	return vcat(bottom_bc_y, left_bc_x, right_bc_x)
+# Bottom fixed vertically, left and right fixed horizontally
+function benvasimDirichletM(mesh)
+	inds_bottom = nodesAt(mesh, "bottom")
+	inds_sides = nodesAt(mesh, ["left", "right"])
+	return (ΔU, U, nodes, dofmap, actt) -> vcat(dofmap[2,inds_bottom], dofmap[1,inds_sides])
 end
-function benvasimDirichletT(ΔU, U, nodes, dofmap, actt)
-	bottom_bc = dofmap[1,nodesAt(nodes, 2, -100.0)]
-	top_bc = dofmap[1,nodesAt(nodes, 2, 100.0)]
-	return vcat(bottom_bc, top_bc)
+# Constant temperature at the bottom and the top
+function benvasimDirichletT(mesh)
+	inds = nodesAt(mesh, ["bottom", "top"])
+	return (ΔU, U, nodes, dofmap, actt) -> dofmap[1,inds]
 end
-
-topEnd(x) = isapprox(x[2],100.0,atol=1e-5)
 
 showBenvasim(dom; valkeys_dom=[[:U, :σ],[:ΔT, :q]], fieldrows=true) = showResults(dom, xStart=SVector{2,Float64}(0.0,0.0), xEnd=SVector{2,Float64}(25.0,12.5), 
 	nsamplepoints=2000, valkeys_line=[:U_1, :U_2, :σ_1, :σ_2, :σ_3, :ΔT_1], valkeys_dom=valkeys_dom, flipaxes=false, fieldrows=fieldrows)

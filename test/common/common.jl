@@ -17,7 +17,7 @@ bodyforceM(x, matpars, actt) = SVector{2,Float64}(0.0,0.0)
 bodyforceT(x, matpars, actt) = 0.0
 
 # Dirichlet conditions are functions fun(ΔU, U, nodes, dofmap, actt)->Vector{Int}, which set the increments ΔU 
-# of the prescribed dofs and return their indices.
+# of the prescribed dofs and return their indices. nodesAt(mesh, "left") selects the nodes of a named boundary.
 noDirichlet(ΔU, U, nodes, dofmap, actt) = Int[]
 
 # Show the results. GLMakie is only loaded if something is plotted.

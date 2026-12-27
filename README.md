@@ -40,5 +40,7 @@ The examples in `test` only contain what distinguishes them: mesh, time steps, l
 - `src/Setup.jl`: elements, dofmaps and processes from a mesh (`createStates`, `createProcess`)
 - `src/Plotting.jl`: `plotResults`
 
+Boundary conditions act on named boundaries of the mesh. Define them in the `.geo` file, e.g. `Physical Curve("right", 102) = {2};`, and select them with `createProcess(..., boundary="right", fun_neumann=f)` for Neumann and `nodesAt(mesh, "right")` for Dirichlet conditions. Several boundaries are selected with `["right", "top"]`. Meshes need the format MSH 4.1. If numbers are given explicitly for the curves, the numbers of the surfaces (materials) remain unchanged.
+
 ## Output
 <img width="1539" height="839" alt="image" src="https://github.com/user-attachments/assets/b0090a34-c5b2-4af1-ad20-494bf5e183dd" />

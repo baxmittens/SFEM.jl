@@ -10,7 +10,7 @@ ts = collect(0.0:1e6:5e6)
 nts = length(ts)
 
 ### Boundary conditions
-dirichletBeam = beamDirichletM(ts, -0.1, fixed_x=false)
+dirichletBeam = beamDirichletM(mesh, ts, -0.1, fixed_x=false)
 
 ### Processes
 states = createStates(mesh, nts)

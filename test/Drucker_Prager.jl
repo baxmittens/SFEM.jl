@@ -14,10 +14,10 @@ nts = length(ts)
 matpars = MatPars(7000.0, 450.0, 1e-5, 1e-5, 1e-5, 50.0, 50.0, 0.0, 2.1e11, 0.3, 2e8, 0)
 
 ### Boundary conditions
-boundaryNodes(nodes) = unique(vcat(nodesAt(nodes, 1, 0.0), nodesAt(nodes, 1, 1.0), nodesAt(nodes, 2, 0.0), nodesAt(nodes, 2, 1.0)))
-dirichletM(ΔU, U, nodes, dofmap, actt) = vec(dofmap[:,boundaryNodes(nodes)])
+inds_boundary = nodesAt(mesh, ["bottom", "right", "top", "left"])
+dirichletM(ΔU, U, nodes, dofmap, actt) = vec(dofmap[:,inds_boundary])
 function dirichletT(ΔU, U, nodes, dofmap, actt)
-	inds = dofmap[1,boundaryNodes(nodes)]
+	inds = dofmap[1,inds_boundary]
 	if actt > 1
 		ΔU[inds] .= 1000.0 .- U[inds]
 	end

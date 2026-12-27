@@ -21,9 +21,9 @@ fun_neumann_M(x, actt) = actt > 1 ? SVector{2,Float64}(1000.0,0.0) : SVector{2,F
 
 ### Processes
 states = createStates(meshM, nts)
-linelasticity = createProcess(LinearElasticity, meshM, states, matpars, nts, boundary=rightEnd, fun_neumann=fun_neumann_M)
+linelasticity = createProcess(LinearElasticity, meshM, states, matpars, nts, boundary="right", fun_neumann=fun_neumann_M)
 heatconduction = createProcess(HeatConduction, meshT, states, matpars, nts, dofoffset=ndofs(linelasticity))
-dom = Domain((linelasticity,heatconduction), ts, dirichletM=patchtestDirichletM, dirichletT=noDirichlet)
+dom = Domain((linelasticity,heatconduction), ts, dirichletM=patchtestDirichletM(meshM), dirichletT=noDirichlet)
 
 ### Solve
 @time tsolve!(dom)

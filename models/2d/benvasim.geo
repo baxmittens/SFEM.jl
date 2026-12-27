@@ -68,6 +68,12 @@ Physical Surface("InnerCircle") = {1};
 Physical Surface("Ring")        = {2};
 Physical Surface("OuterDomain") = {3};
 
+// Ränder, wählbar über ihren Namen (createProcess(..., boundary="right"))
+Physical Curve("bottom", 101) = {1};
+Physical Curve("right", 102) = {2};
+Physical Curve("top", 103) = {3};
+Physical Curve("left", 104) = {4};
+
 //-----------------------------------------------------
 // Mesh-Einstellungen
 //-----------------------------------------------------
