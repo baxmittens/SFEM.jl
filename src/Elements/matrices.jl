@@ -83,6 +83,9 @@ end
 function thermal_conductivity(::Type{Val{2}}, matpars::MatPars)
     return SMatrix{2,2,Float64,4}(matpars.k_x,0.,0.,matpars.k_y)
 end
+function hydraulic_conductivity(::Type{Val{2}}, matpars::MatPars)
+    return SMatrix{2,2,Float64,4}(matpars.k_Hx,0.,0.,matpars.k_Hy)
+end
 function thermal_expansivity(::Type{Val{2}}, matpars::MatPars)
     # plane strain: the suppressed out-of-plane expansion acts in-plane via ν
     ν,α_Tz = matpars.ν,matpars.α_Tz

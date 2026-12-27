@@ -24,12 +24,15 @@ struct ProcessDomainMalloc{ENNODES1,ENNODES2,ENNODESSQ}
 	end
 end
 
-struct DomainMalloc{ENNODES,ENNODESSQ}
+struct DomainMalloc
 	U::Vector{Float64}
 	ΔU::Vector{Float64}
-	Uprev::Vector{Float64}
+	Uprev::Vector{Float64} # last converged step
+	Uref::Vector{Float64} # reference state, see initReference!
+	Ueq::Vector{Float64} # result of equilibrium!, empty if it was not called
 	F::Vector{Float64}
 	Ftmp::Vector{Float64}
+	# Entries of all element matrices in one vector (nnz_el entries per element), their rows and columns
 	I::Vector{Int}
 	J::Vector{Int}
 	V::Vector{Float64}
@@ -40,32 +43,22 @@ struct DomainMalloc{ENNODES,ENNODESSQ}
 	csccolptr::Vector{Int}
 	Iptr::Vector{Int}
 	Vptr::Vector{Float64}
-	elMats::Vector{Tuple{SMatrix{ENNODES,ENNODES,Float64,ENNODESSQ}, SVector{ENNODES,Float64}}}
-	#Kglob::Union{SparseMatrixCSC{Float64, Int64},Nothing}
+	nnz_el::Int
+	eldofs::Matrix{Int} # global dofs of each element, process by process
+	elF::Matrix{Float64} # out-of-balance forces of each element
+	elFref::Matrix{Float64} # for each process and element the sum of squares of internal and external forces
 	Kglob::Vector{SparseMatrixCSC{Float64, Int64}}
 	idxmap::Vector{Int}
 	luKglob::Vector{SparseArrays.UMFPACK.UmfpackLU{Float64, Int64}}
-	function DomainMalloc(nels,ndofs,ndofs_el)
-		U = zeros(Float64, ndofs)
-		Uprev = zeros(Float64, ndofs)
-		Utmp = zeros(Float64, ndofs)
-		ΔU = zeros(Float64, ndofs)
-		Uprev = zeros(Float64, ndofs)
-		F = zeros(Float64, ndofs)
-		ndofsq = ndofs_el^2
-		nnz_total = nels * ndofsq
-		I = Vector{Int}(undef, nnz_total)
-		J = Vector{Int}(undef, nnz_total)
-		V = Vector{Float64}(undef, nnz_total)
-		klasttouch = Vector{Int}(undef, ndofs)
-		csrrowptr = Vector{Int}(undef,ndofs+1)
-		csrcolval = Vector{Int}(undef,nnz_total)
-		csrnzval = Vector{Float64}(undef,nnz_total)
-		csccolptr = Vector{Int}(undef, ndofs+1)
-		Iptr = Vector{Int}(undef, nnz_total)
-		Vptr = Vector{Float64}(undef, nnz_total)
-		elMats = Vector{Tuple{SMatrix{ndofs_el,ndofs_el,Float64,ndofs_el*ndofs_el}, SVector{ndofs_el,Float64}}}(undef, nels)
-		return new{ndofs_el,ndofs_el*ndofs_el}(U,ΔU,Uprev,F,Vector{Float64}(),I,J,V,klasttouch,csrrowptr,csrcolval,csrnzval,csccolptr,Iptr,Vptr,elMats,Vector{SparseMatrixCSC{Float64, Int64}}(),Vector{Int}(undef, nnz_total), Vector{SparseArrays.UMFPACK.UmfpackLU{Float64, Int64}}())
+	function DomainMalloc(nprocesses, ndofs, eldofs, nnz_el)
+		nels = size(eldofs,2)
+		nnz_total = nels * nnz_el
+		return new(zeros(ndofs), zeros(ndofs), zeros(ndofs), zeros(ndofs), Float64[], zeros(ndofs), Float64[],
+			Vector{Int}(undef, nnz_total), Vector{Int}(undef, nnz_total), Vector{Float64}(undef, nnz_total),
+			Vector{Int}(undef, ndofs), Vector{Int}(undef, ndofs+1), Vector{Int}(undef, nnz_total), Vector{Float64}(undef, nnz_total),
+			Vector{Int}(undef, ndofs+1), Vector{Int}(undef, nnz_total), Vector{Float64}(undef, nnz_total),
+			nnz_el, eldofs, zeros(size(eldofs)), zeros(nprocesses, nels),
+			SparseMatrixCSC{Float64, Int64}[], Vector{Int}(undef, nnz_total), SparseArrays.UMFPACK.UmfpackLU{Float64, Int64}[])
 	end
 end
 
@@ -82,6 +75,10 @@ mutable struct PostDataTS
 	PostDataTS(::Type{HeatConduction}, nnodes, nels) = new(Dict{Symbol, Matrix{Float64}}(
 		:ΔT=>zeros(Float64, nnodes, 1),
 		:q=>zeros(Float64, nnodes, 2)
+		))
+	PostDataTS(::Type{HydraulicFlow}, nnodes, nels) = new(Dict{Symbol, Matrix{Float64}}(
+		:p=>zeros(Float64, nnodes, 1),
+		:qH=>zeros(Float64, nnodes, 2)
 		))
 end
 

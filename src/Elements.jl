@@ -2,12 +2,20 @@ module Elements
 
 using StaticArrays
 import LinearAlgebra
-import ...SFEM: LinearElasticity, HeatConduction
+import ...SFEM: Process, LinearElasticity, HeatConduction, HydraulicFlow
 
 function bodyforceT(x, matpars, actt)
 	return 0.0
 end
 function bodyforceM(x, matpars, actt)
+	return SVector{2,Float64}(0.0,0.0)
+end
+# Fluid source (volume per volume and time)
+function bodyforceH(x, matpars, actt)
+	return 0.0
+end
+# Gravitational acceleration acting on the pore fluid with density matpars.ϱ_w
+function gravityH(x, matpars, actt)
 	return SVector{2,Float64}(0.0,0.0)
 end
 
@@ -121,17 +129,19 @@ mutable struct IPStateVars2D
 	σ_eq::Vector{SVector{3,Float64}}
 	εpl::Vector{SVector{3,Float64}}
 	q::Vector{SVector{2,Float64}}
+	qH::Vector{SVector{2,Float64}} # empty without HydraulicFlow
 	σtr::SVector{3,Float64}
 	σ_eq_tr::SVector{3,Float64}
 	εpltr::SVector{3,Float64}
 	qtr::SVector{2,Float64}
 	MΔTtr::SVector{3,Float64}
+	qHtr::SVector{2,Float64}
 	function IPStateVars2D(::Type{Val{NTs}}) where {NTs}
 		σ = SVector{3,Float64}[SVector{3,Float64}(0.,0.,0.) for i in 1:NTs]
 		σ_eq = SVector{3,Float64}[SVector{3,Float64}(0.,0.,0.) for i in 1:NTs]
 		εpl = SVector{3,Float64}[SVector{3,Float64}(0.,0.,0.) for i in 1:NTs]
 		q = SVector{2,Float64}[SVector{2,Float64}(0.,0.) for i in 1:NTs]
-		return new(σ, σ_eq, εpl, q, SVector{3,Float64}(0.,0.,0.), SVector{3,Float64}(0.,0.,0.), SVector{3,Float64}(0.,0.,0.),SVector{2,Float64}(0.,0.), zeros(SVector{3,Float64}))
+		return new(σ, σ_eq, εpl, q, SVector{2,Float64}[], SVector{3,Float64}(0.,0.,0.), SVector{3,Float64}(0.,0.,0.), SVector{3,Float64}(0.,0.,0.),SVector{2,Float64}(0.,0.), zeros(SVector{3,Float64}), zeros(SVector{2,Float64}))
 	end
 end
 function saveHistory!(ipstate::IPStateVars2D, actt)
@@ -139,6 +149,9 @@ function saveHistory!(ipstate::IPStateVars2D, actt)
 	ipstate.σ_eq[actt] = ipstate.σ_eq_tr
 	ipstate.εpl[actt] = ipstate.εpltr
 	ipstate.q[actt] = ipstate.qtr
+	if !isempty(ipstate.qH)
+		ipstate.qH[actt] = ipstate.qHtr
+	end
 	ipstate.σtr,ipstate.εpltr = zeros(SVector{3,Float64}),zeros(SVector{3,Float64})
 	ipstate.qtr = zeros(SVector{2,Float64})
 	return nothing
@@ -166,6 +179,22 @@ struct MatPars
 	ν::Float64
 	σy::Float64
 	materialID::Int
+	# hydraulics, see the constructor below
+	k_Hx::Float64
+	k_Hy::Float64
+	S::Float64
+	α_B::Float64
+	β::Float64
+	ϱ_w::Float64
+end
+# Parameters of the hydraulics and its couplings:
+#   k_Hx, k_Hy: permeability / dynamic viscosity of the fluid [m²/(Pa s)]
+#   S         : storage coefficient at constant strain [1/Pa]
+#   α_B       : Biot coefficient
+#   β         : fluid volume expelled per volume and kelvin at constant strain and pressure [1/K]
+#   ϱ_w       : density of the fluid (ϱ is the density of the saturated medium)
+function MatPars(ϱ, c_p, α_Tx, α_Ty, α_Tz, k_x, k_y, k_z, E, ν, σy, materialID; k_Hx=0.0, k_Hy=k_Hx, S=0.0, α_B=1.0, β=0.0, ϱ_w=1000.0)
+	return MatPars(ϱ, c_p, α_Tx, α_Ty, α_Tz, k_x, k_y, k_z, E, ν, σy, materialID, k_Hx, k_Hy, S, α_B, β, ϱ_w)
 end
 
 struct Line{DIM, NNODES, NIPs, DIMtimesNNodes} <: GenericElement{DIM, NNODES, NIPs, DIMtimesNNodes}
@@ -218,6 +247,7 @@ include("./Elements/matrices.jl")
 include("./Elements/elementstiffness.jl")
 include("./Elements/elementstiffnessT.jl")
 include("./Elements/elementstiffnessTM.jl")
+include("./Elements/processes.jl")
 
 function initStates!(::Type{LinearElasticity}, state::IPStateVars2D)
 	fill!(state.εpl,zeros(SVector{3,Float64}))
@@ -233,6 +263,13 @@ function initStates!(::Type{HeatConduction}, state::IPStateVars2D)
 	return nothing
 end
 
+function initStates!(::Type{HydraulicFlow}, state::IPStateVars2D)
+	resize!(state.qH, length(state.σ))
+	fill!(state.qH,zeros(SVector{2,Float64}))
+	state.qHtr = zeros(SVector{2,Float64})
+	return nothing
+end
+
 function initStates!(::Type{LinearElasticity}, el::Tri{DIM, NNODES, NIPs, DIMtimesNNodes}) where {DIM, NNODES, NIPs, DIMtimesNNodes}
 	foreach(ipstate->initStates!(LinearElasticity, ipstate), el.state.state)
 	return nothing
@@ -240,6 +277,11 @@ end
 
 function initStates!(::Type{HeatConduction}, el::Tri{DIM, NNODES, NIPs, DIMtimesNNodes}) where {DIM, NNODES, NIPs, DIMtimesNNodes}
 	foreach(ipstate->initStates!(HeatConduction, ipstate), el.state.state)
+	return nothing
+end
+
+function initStates!(::Type{HydraulicFlow}, el::Tri)
+	foreach(ipstate->initStates!(HydraulicFlow, ipstate), el.state.state)
 	return nothing
 end
 

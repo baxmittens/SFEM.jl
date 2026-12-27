@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="ISO-8859-1"?>
+<OpenGeoSysProject>
+    <meshes>
+        <mesh axially_symmetric="false">Ansicht_II_T1_grob_quadratic.vtu</mesh>
+        <mesh axially_symmetric="false">ansicht_ii_T1_geometry_bottom.vtu</mesh>
+        <mesh axially_symmetric="false">ansicht_ii_T1_geometry_right.vtu</mesh>
+        <mesh axially_symmetric="false">ansicht_ii_T1_geometry_left.vtu</mesh>
+        <mesh axially_symmetric="false">ansicht_ii_T1_geometry_top.vtu</mesh>
+        <mesh axially_symmetric="false">ansicht_ii_hk_box.vtu</mesh>
+        <mesh axially_symmetric="false">bulkid_repo.vtu</mesh>
+    </meshes>
+    <parameters>
+        <include file="./01_ansicht_ii_T1_parameters.xml"/>
+    </parameters>
+    <processes>
+        <include file="./02_process_THM.xml"/>
+    </processes>
+    <process_variables>
+        <include file="./03_process_variables_THM.xml"/>
+    </process_variables>
+    <media>
+    <include file="./04_media_TRM.xml"/>
+    </media>   
+    <time_loop>
+        <include file="./05_time_loop_THM.xml"/>
+    </time_loop>
+    <nonlinear_solvers>
+        <include file="./06_nonlinear_solver_T.xml"/>
+    </nonlinear_solvers>
+    <linear_solvers>
+        <include file="./07_linear_solver_T.xml"/>
+    </linear_solvers>    
+    <curves>
+        <include file="./08_curves.xml"/>
+    </curves>
+</OpenGeoSysProject>
+
+

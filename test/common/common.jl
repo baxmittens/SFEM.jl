@@ -3,10 +3,10 @@ import LinearAlgebra
 LinearAlgebra.BLAS.set_num_threads(Base.Threads.nthreads())
 
 using StaticArrays
-import SFEM: LinearElasticity, HeatConduction
-import SFEM.Elements: MatPars, bodyforceM, bodyforceT
+import SFEM: LinearElasticity, HeatConduction, HydraulicFlow
+import SFEM.Elements: MatPars, bodyforceM, bodyforceT, bodyforceH, gravityH
 import SFEM.MeshReader: GmshMesh
-import SFEM.Domains: Domain, tsolve!
+import SFEM.Domains: Domain, tsolve!, equilibrium!
 import SFEM.Setup: createStates, createProcess, ndofs, nodesAt
 
 modelpath(name) = joinpath(@__DIR__, "..", "..", "models", "2d", name)
@@ -15,6 +15,8 @@ modelpath(name) = joinpath(@__DIR__, "..", "..", "models", "2d", name)
 # They are reset here, examples with body forces define them afterwards.
 bodyforceM(x, matpars, actt) = SVector{2,Float64}(0.0,0.0)
 bodyforceT(x, matpars, actt) = 0.0
+bodyforceH(x, matpars, actt) = 0.0
+gravityH(x, matpars, actt) = SVector{2,Float64}(0.0,0.0)
 
 # Dirichlet conditions are functions fun(ΔU, U, nodes, dofmap, actt)->Vector{Int}, which set the increments ΔU 
 # of the prescribed dofs and return their indices. nodesAt(mesh, "left") selects the nodes of a named boundary.

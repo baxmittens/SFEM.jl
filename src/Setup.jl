@@ -2,9 +2,9 @@ module Setup
 
 using StaticArrays
 import ..MeshReader: GmshMesh
-import ..Elements: Tri, Line, MatPars, ElementStateVars2D
+import ..Elements: Tri, Line, MatPars, ElementStateVars2D, ndofsNode
 import ..Domains: ProcessDomain
-import ...SFEM: Process, LinearElasticity, HeatConduction
+import ...SFEM: Process
 
 # Local node numbers of the three edges of a triangle
 edges(::Type{Val{3}}) = (SVector{2,Int}(1,2), SVector{2,Int}(2,3), SVector{2,Int}(3,1))
@@ -14,10 +14,6 @@ edges(::Type{Val{10}}) = (SVector{4,Int}(1,4,5,2), SVector{4,Int}(2,6,7,3), SVec
 # Default number of integration points for elements with nnodes nodes
 defaultNips(nnodes) = Dict(3=>4, 6=>7, 10=>13)[nnodes]
 defaultNipsNeumann(nnodes) = Dict(3=>2, 6=>4, 10=>6)[nnodes]
-
-# Degrees of freedom per node
-ndofsNode(::Type{LinearElasticity}) = 2
-ndofsNode(::Type{HeatConduction}) = 1
 
 ndofs(pdom::ProcessDomain) = length(pdom.dofmap)
 

@@ -1,0 +1,68 @@
+<process_variable>
+    <name>displacement</name>
+    <components>2</components>
+    <order>2</order>
+    <initial_condition>ic_displacement</initial_condition>
+    <boundary_conditions>
+        <boundary_condition>
+            <mesh>ansicht_ii_T1_geometry_bottom</mesh>
+            <!--<mesh>ansicht_ii_hk_compr_xy_reordered</mesh>-->
+            <type>Dirichlet</type>
+            <component>1</component>
+            <parameter>bc_displacement</parameter>
+        </boundary_condition>
+        <boundary_condition>
+            <mesh>ansicht_ii_T1_geometry_left</mesh>
+            <type>Dirichlet</type>
+            <component>0</component>
+            <parameter>bc_displacement</parameter>
+        </boundary_condition>
+        <boundary_condition>
+            <mesh>ansicht_ii_T1_geometry_right</mesh>
+            <type>Dirichlet</type>
+            <component>0</component>
+            <parameter>bc_displacement</parameter>
+        </boundary_condition>
+    </boundary_conditions>
+</process_variable> 
+<process_variable>
+    <name>pressure</name>
+    <components>1</components>
+    <order>1</order>
+    <initial_condition>ic_pressure</initial_condition>
+    <boundary_conditions>
+        <boundary_condition>
+            <mesh>ansicht_ii_T1_geometry_top</mesh>
+            <type>Dirichlet</type>
+            <component>0</component>
+            <parameter>bc_pressure_top</parameter>
+        </boundary_condition>
+    </boundary_conditions>
+</process_variable>     
+<process_variable>
+    <name>temperature</name>
+    <components>1</components>
+    <order>1</order>
+    <initial_condition>ic_temperature</initial_condition>
+    <boundary_conditions>
+        <boundary_condition>
+            <mesh>ansicht_ii_T1_geometry_top</mesh>
+            <type>Dirichlet</type>
+            <component>0</component>
+            <parameter>bc_temperature_top</parameter>
+        </boundary_condition>
+    </boundary_conditions>
+    <source_terms>
+        <source_term>
+            <mesh>ansicht_ii_hk_box</mesh>
+            <type>Volumetric</type>
+            <component>0</component>
+            <parameter>temperature_source_term</parameter>
+        </source_term>
+        <source_term>
+            <mesh>ansicht_ii_T1_geometry_bottom</mesh>
+            <type>Line</type>
+            <parameter>st_temperature_bottom</parameter>
+        </source_term>
+    </source_terms>
+</process_variable>

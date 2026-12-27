@@ -1,0 +1,21 @@
+<property>
+	<name>relative_permeability</name>
+	<type>RelativePermeabilityVanGenuchten</type>
+	<residual_liquid_saturation>0.0</residual_liquid_saturation>
+	<residual_gas_saturation>0</residual_gas_saturation>
+	<exponent>0.4</exponent>
+	<minimum_relative_permeability_liquid>1e-25</minimum_relative_permeability_liquid>
+</property>
+<property>
+	<name>saturation</name>
+	<type>SaturationVanGenuchten</type>
+	<residual_liquid_saturation>0.0</residual_liquid_saturation>
+	<residual_gas_saturation>0</residual_gas_saturation>
+	<exponent>0.4</exponent>
+	<p_b>42e6</p_b>
+</property>
+<property>
+	<name>bishops_effective_stress</name>
+	<type>BishopsSaturationCutoff</type>
+	<cutoff_value>1</cutoff_value>
+</property>

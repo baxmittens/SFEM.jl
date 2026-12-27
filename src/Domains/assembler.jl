@@ -29,176 +29,56 @@ end
     end
 end
 
-function assemble!(mma::DomainMalloc, dofmap::Matrix{Int}, els::Vector{T1}, els_neumann::Vector{T2}, elMats::Vector{Tuple{SMatrix{N, N, Float64, NN}, SVector{N, Float64}}}, elFN::Vector{SVector{M,Float64}}, ::Type{Val{DOFMAPDIM1}}) where {N,M,NN,T1<:Tri,T2,DOFMAPDIM1}
-    I, J, V, F = mma.I, mma.J, mma.V, mma.F
-    nels = length(els)
-    fill!(F,0.0)
-    k = 0
-    for i in 1:nels        
-        @inbounds el = els[i]
-        @inbounds Ke = elMats[i][1] 
-        @inbounds Rint = elMats[i][2]
-        eldofs = _dofmap(Val{DOFMAPDIM1}, Val{N}, dofmap, el.inds)
-        k = (i-1)*NN + 1
-        @inbounds for b in 1:N
-            for a in 1:N
-                I[k] = eldofs[a]
-                J[k] = eldofs[b]
-                V[k] = Ke[a, b]
-                k += 1
-            end
+# Rows and columns of all entries of the element matrices. The blocks are stored in the order of coupledPairs,
+# ranges contains the element dofs of each process.
+function buildIJ!(mma::DomainMalloc, pairs, ranges)
+    I, J, eldofs = mma.I, mma.J, mma.eldofs
+    @threads for e in axes(eldofs,2)
+        k = (e-1)*mma.nnz_el
+        for (i,j) in pairs, b in ranges[j], a in ranges[i]
+            k += 1
+            I[k] = eldofs[a,e]
+            J[k] = eldofs[b,e]
         end
-        @inbounds F[eldofs] .-= Rint
-    end
-    for i in 1:length(els_neumann)
-        @inbounds el = els_neumann[i]
-        eldofs = _dofmap(Val{DOFMAPDIM1}, Val{M}, dofmap, el.inds)
-        @inbounds F[eldofs] .+= elFN[i]
     end
     return nothing
 end
 
-function assemble!(Kglob::SparseMatrixCSC, mma::DomainMalloc, dofmap::Matrix{Int}, els::Vector{T1}, els_neumann::Vector{T2}, elMats::Vector{Tuple{SMatrix{N, N, Float64, NN}, SVector{N, Float64}}}, elFN::Vector{SVector{M,Float64}}, ::Type{Val{DOFMAPDIM1}}) where {N,M,NN,T1<:Tri,T2,DOFMAPDIM1}
-    nzval, idxmap = Kglob.nzval, mma.idxmap
-    fill!(nzval,0.0)
-    I, J, V, F = mma.I, mma.J, mma.V, mma.F
-    nels = length(els)
-    fill!(F,0.0)
-    k = 0
-    for i in 1:nels        
-        @inbounds el = els[i]
-        @inbounds Ke = elMats[i][1] 
-        @inbounds Rint = elMats[i][2]
-        eldofs = _dofmap(Val{DOFMAPDIM1}, Val{N}, dofmap, el.inds)
-        k = (i-1)*NN + 1
-        @inbounds for b in 1:N
-            for a in 1:N
-                nzval[idxmap[k]] += Ke[a, b]
-                k += 1
-            end
-        end
-        @inbounds F[eldofs] .-= Rint
-    end
-    for i in 1:length(els_neumann)
-        @inbounds el = els_neumann[i]
-        eldofs = _dofmap(Val{DOFMAPDIM1}, Val{M}, dofmap, el.inds)
-        @inbounds F[eldofs] .+= elFN[i]
+function assembleForces!(F::Vector{Float64}, eldofs::Matrix{Int}, elF::Matrix{Float64})
+    @inbounds for k in eachindex(eldofs)
+        F[eldofs[k]] += elF[k]
     end
     return nothing
 end
 
-function assemble!(dom::Domain{Tuple{ProcessDomain{P,T1,T2,E1,E2,DMD1}}}) where {P,T1,T2,E1,E2,DMD1}
-    pdom = first(dom.processes)
-    if isempty(dom.mma.Kglob)
-        assemble!(dom.mma, pdom.dofmap, pdom.els, pdom.els_neumann, dom.mma.elMats, pdom.mma.elFn, Val{DMD1})
-        push!(dom.mma.Kglob,SparseArrays.sparse!(dom.mma.I, dom.mma.J, dom.mma.V, dom.ndofs, dom.ndofs, +, dom.mma.klasttouch, dom.mma.csrrowptr, dom.mma.csrcolval, dom.mma.csrnzval, dom.mma.csccolptr, dom.mma.Iptr, dom.mma.Vptr))
+function assembleNeumann!(F::Vector{Float64}, pdom::ProcessDomain{P}, λ::Float64) where {P}
+    return assembleNeumann!(F, pdom.dofmap, pdom.els_neumann, pdom.mma.elFn, Val{ndofsNode(P)}, λ)
+end
+function assembleNeumann!(F::Vector{Float64}, dofmap::Matrix{Int}, els::Vector{T}, elFn::Vector{SVector{M,Float64}}, ::Type{Val{DIM}}, λ::Float64) where {T,M,DIM}
+    for i in eachindex(els)
+        eldofs = _dofmap(Val{DIM}, Val{M}, dofmap, els[i].inds)
+        @inbounds F[eldofs] .+= λ*elFn[i]
+    end
+    return nothing
+end
+
+function assemble!(dom::Domain)
+    mma = dom.mma
+    fill!(mma.F, 0.0)
+    assembleForces!(mma.F, mma.eldofs, mma.elF)
+    foreach(pdom->assembleNeumann!(mma.F, pdom, dom.λ_neumann), dom.processes)
+    if isempty(mma.Kglob)
+        push!(mma.Kglob, SparseArrays.sparse!(mma.I, mma.J, mma.V, dom.ndofs, dom.ndofs, +, mma.klasttouch, mma.csrrowptr, mma.csrcolval, mma.csrnzval, mma.csccolptr, mma.Iptr, mma.Vptr))
         @info "Build index mapping"
         @time build_index_mapping!(dom)
     else
-        assemble!(first(dom.mma.Kglob), dom.mma, pdom.dofmap, pdom.els, pdom.els_neumann, dom.mma.elMats, pdom.mma.elFn, Val{DMD1})
-    end
-    return first(dom.mma.Kglob)
-end
-
-@generated function _dofmap(::Type{Val{DIM}}, ::Type{Val{NNODES2}}, dofmap1, dofmap2, elinds1::SVector{N,Int}, elinds2::SVector{M,Int}) where {DIM,NNODES2,N,M}
-    #@assert isapprox(round(NNODES2/(DIM+1)), NNODES2/(DIM+1)) "NNODES2=$NNODES2; DIM=$DIM; N=$N; M=$M"
-    NNODES = N+M
-    exprs = Vector{Expr}()
-    for i in 1:N
-        for j = 1:2
-            push!(exprs, :(dofmap1[$j,elinds1[$i]]))
+        nzval, idxmap, V = first(mma.Kglob).nzval, mma.idxmap, mma.V
+        fill!(nzval, 0.0)
+        @inbounds for k in eachindex(idxmap)
+            nzval[idxmap[k]] += V[k]
         end
     end
-    for i in 1:M
-        push!(exprs, :(dofmap2[1,elinds2[$i]]))
-    end 
-    return quote
-        c = $(Expr(:tuple, exprs...))
-        return SVector{$NNODES2,Int}(c)
-    end
-end
-
-function assemble!(mma::DomainMalloc, dofmap1::Matrix{Int}, dofmap2::Matrix{Int}, els1::Vector{T1}, els2::Vector{T2}, els_neumann1::Vector{T3}, els_neumann2::Vector{T4}, elMats::Vector{Tuple{SMatrix{N, N, Float64, NN}, SVector{N, Float64}}}, elFN1::Vector{SVector{M1,Float64}}, elFN2::Vector{SVector{M2,Float64}}) where {N,NN,M1,M2,T1<:Tri,T2<:Tri,T3,T4}
-    I, J, V, F = mma.I, mma.J, mma.V, mma.F
-    nels = length(els1)
-    fill!(F,0.0)
-    k = 0
-    for i in 1:nels        
-        @inbounds el1 = els1[i]
-        @inbounds el2 = els2[i]
-        @inbounds Ke = elMats[i][1] 
-        @inbounds Rint = elMats[i][2]
-        eldofs = _dofmap(Val{2}, Val{N}, dofmap1, dofmap2, el1.inds, el2.inds)
-        k = (i-1)*NN + 1
-        @inbounds for b in 1:N
-            for a in 1:N
-                I[k] = eldofs[a]
-                J[k] = eldofs[b]
-                V[k] = Ke[a, b]
-                k += 1
-            end
-        end
-        @inbounds F[eldofs] .-= Rint
-    end
-    for i in 1:length(els_neumann1)
-        @inbounds el = els_neumann1[i]
-        eldofs = _dofmap(Val{2}, Val{M1}, dofmap1, el.inds)
-        @inbounds F[eldofs] .+= elFN1[i]
-    end
-    for i in 1:length(els_neumann2)
-        @inbounds el = els_neumann2[i]
-        eldofs = _dofmap(Val{1}, Val{M2}, dofmap2, el.inds)
-        @inbounds F[eldofs] .+= elFN2[i]
-    end
-    return nothing
-end
-
-function assemble!(Kglob::SparseMatrixCSC, mma::DomainMalloc, dofmap1::Matrix{Int}, dofmap2::Matrix{Int}, els1::Vector{T1}, els2::Vector{T2}, els_neumann1::Vector{T3}, els_neumann2::Vector{T4}, elMats::Vector{Tuple{SMatrix{N, N, Float64, NN}, SVector{N, Float64}}}, elFN1::Vector{SVector{M1,Float64}}, elFN2::Vector{SVector{M2,Float64}}) where {N,NN,M1,M2,T1<:Tri,T2<:Tri,T3,T4}
-    nzval, idxmap = Kglob.nzval, mma.idxmap
-    fill!(nzval,0.0)
-    I, J, V, F = mma.I, mma.J, mma.V, mma.F
-    nels = length(els1)
-    fill!(F,0.0)
-    k = 0
-    for i in 1:nels        
-        @inbounds el1 = els1[i]
-        @inbounds el2 = els2[i]
-        @inbounds Ke = elMats[i][1] 
-        @inbounds Rint = elMats[i][2]
-        eldofs = _dofmap(Val{2}, Val{N}, dofmap1, dofmap2, el1.inds, el2.inds)
-        k = (i-1)*NN + 1
-        @inbounds for b in 1:N
-            for a in 1:N
-                nzval[idxmap[k]] += Ke[a, b]
-                k += 1
-            end
-        end
-        @inbounds F[eldofs] .-= Rint
-    end
-    for i in 1:length(els_neumann1)
-        @inbounds el = els_neumann1[i]
-        eldofs = _dofmap(Val{2}, Val{M1}, dofmap1, el.inds)
-        @inbounds F[eldofs] .+= elFN1[i]
-    end
-    for i in 1:length(els_neumann2)
-        @inbounds el = els_neumann2[i]
-        eldofs = _dofmap(Val{1}, Val{M2}, dofmap2, el.inds)
-        @inbounds F[eldofs] .+= elFN2[i]
-    end
-    return nothing
-end
-
-function assemble!(dom::Domain{Tuple{PD1,PD2}}) where {PD1,PD2}
-    pdom1,pdom2 = dom.processes
-    if isempty(dom.mma.Kglob)
-        assemble!(dom.mma, pdom1.dofmap, pdom2.dofmap, pdom1.els, pdom2.els, pdom1.els_neumann, pdom2.els_neumann, dom.mma.elMats, pdom1.mma.elFn, pdom2.mma.elFn)
-        push!(dom.mma.Kglob,SparseArrays.sparse!(dom.mma.I, dom.mma.J, dom.mma.V, dom.ndofs, dom.ndofs, +, dom.mma.klasttouch, dom.mma.csrrowptr, dom.mma.csrcolval, dom.mma.csrnzval, dom.mma.csccolptr, dom.mma.Iptr, dom.mma.Vptr))
-        @info "Build index mapping"
-        @time build_index_mapping!(dom)
-    else
-        assemble!(first(dom.mma.Kglob), dom.mma, pdom1.dofmap, pdom2.dofmap, pdom1.els, pdom2.els, pdom1.els_neumann, pdom2.els_neumann, dom.mma.elMats, pdom1.mma.elFn, pdom2.mma.elFn)
-    end
-    return first(dom.mma.Kglob)
+    return first(mma.Kglob)
 end
 
 function assembleMass!(I::Vector{Int}, J::Vector{Int}, V::Vector{Float64}, els::Vector{T}, elMats::Vector{SMatrix{N, N, Float64, NN}}, ndofs) where {N,NN,T<:Tri}

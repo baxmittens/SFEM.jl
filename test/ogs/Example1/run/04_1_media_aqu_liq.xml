@@ -1,0 +1,65 @@
+<phase>
+  <type>AqueousLiquid</type>
+  <properties>
+    <property>
+      <name>specific_heat_capacity</name>
+      <type>Constant</type>
+      <value>4200.0</value> <!--conf-->
+    </property>
+    <property>
+      <name>thermal_conductivity</name>
+      <type>Constant</type>
+      <value>0.6</value> <!--conf-->
+    </property>
+    <property>
+      <name>density</name>
+      <type>Linear</type>
+      <reference_value>1095</reference_value>
+      <independent_variable>
+	      <variable_name>temperature</variable_name>
+	      <reference_condition>298.15</reference_condition>
+	      <slope>-5E-4</slope>
+      </independent_variable>
+      <independent_variable>
+	      <variable_name>liquid_phase_pressure</variable_name>
+	      <reference_condition>7.5e6</reference_condition>
+	      <slope>3.2e-10</slope>
+      </independent_variable>
+    </property>
+    <property>
+      <name>viscosity</name>
+      <type>Constant</type>
+      <value>0.0012</value>
+    </property>
+  </properties>
+</phase>
+<!-- OGS 6.5: vapour is described by the gas phase, formerly vapour_density and vapour_diffusion of the liquid -->
+<phase>
+  <type>Gas</type>
+  <properties>
+    <property>
+        <name>density</name>
+        <type>WaterVapourDensity</type>
+    </property>
+    <property>
+        <name>diffusion</name>
+        <type>VapourDiffusionFEBEX</type>
+    </property>
+    <property>
+        <name>thermal_diffusion_enhancement_factor</name>
+        <type>Constant</type>
+        <value>1.0</value>
+    </property>
+    <property>
+        <!-- the following two were neglected in the original input, but are required now -->
+        <name>specific_heat_capacity</name>
+        <type>Constant</type>
+        <value>0</value>
+    </property>
+    <property>
+        <name>thermal_conductivity</name>
+        <type>Constant</type>
+        <value>0</value>
+    </property>
+  </properties>
+</phase>

@@ -200,7 +200,7 @@ function plotField!(gridlayout, pdom, fieldname::Symbol, points, conn, timeslide
 	for (k,fun) in compdict
 		maxval = maximum(map(ti->maximum(fun(pdom.postdata.timesteps[ti].pdat)), 1:length(pdom.postdata.timesteps)))
 		minval = minimum(map(ti->minimum(fun(pdom.postdata.timesteps[ti].pdat)), 1:length(pdom.postdata.timesteps)))
-		if isapprox(minval,maxval, atol=1e-8)
+		if isapprox(minval,maxval, atol=(fieldname == :qH ? 1e-20 : 1e-8)) # fluid fluxes [m/s] are very small
 			globalcolormapdict[k] = (minval-1,maxval+1)
 		else
 			globalcolormapdict[k] = (minval,maxval)
@@ -278,7 +278,7 @@ function plotResults(dom; xStart, xEnd, nsamplepoints=500,
 	meshobs = map!(Observable{Any}(), points[1]) do p
 		GeometryBasics.Mesh(p, faces)
 	end
-	meshax = haskey(axhandles, :U) ? axhandles[:U] : axhandles[:ΔT]
+	meshax = axhandles[haskey(axhandles, :U) ? :U : first(valkeys_dom[1])]
 	wireframe!(meshax, meshobs, color = (:black, 0.75), linewidth = 0.5, transparency = true, visible=togglemesh.active)
 	return f
 end
