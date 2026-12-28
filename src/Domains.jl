@@ -60,11 +60,15 @@ mutable struct ProcessDomain{P,T1,T2,ESF1,ESF2,DMD1}
 	end
 end
 
-# Several coupled processes on nested meshes, e.g. (mechanics,), (mechanics, heat) or (mechanics, heat, hydraulics).
-#   dirichletM/T/H(ΔU, U, nodes, dofmap, actt): sets the increments ΔU of the prescribed dofs and returns their indices
-#   initialH(x), initialT(x): initial pore pressure and temperature. The initial temperature causes no stresses.
-#   initialσ(x): initial effective stress (σ11, σ22, σ33, σ12)
-#   maxiter: maximum number of Newton iterations per step
+"""
+    Domain(processes::Tuple, timesteps; dirichletM, dirichletT, dirichletH, initialH, initialT, initialσ, maxiter=10)
+
+Several coupled processes on nested meshes, e.g. `(mechanics,)`, `(mechanics, heat)` or `(mechanics, heat, hydraulics)`.
+- `dirichletM/T/H(ΔU, U, nodes, dofmap, actt)`: sets the increments `ΔU` of the prescribed dofs and returns their indices
+- `initialH(x)`, `initialT(x)`: initial pore pressure and temperature. The initial temperature causes no stresses.
+- `initialσ(x)`: initial effective stress (σ11, σ22, σ33, σ12)
+- `maxiter`: maximum number of Newton iterations per step
+"""
 mutable struct Domain{T}
 	processes::T
 	mma::DomainMalloc
@@ -461,17 +465,22 @@ function setStep!(dom::Domain; actt, prevt, Δt, λ=1.0, λ_neumann=1.0)
 	return nothing
 end
 
-# Find the state which is in equilibrium with all loads and boundary conditions at the first time dom.timesteps[1].
-# tsolve! then starts from this state and continues with the second time step.
-#
-# All conditions are frozen at the first time (actt = 1). The right hand side (body forces and Neumann conditions)
-# is raised from 0 to its full value in nsteps pseudo time steps, the Dirichlet values apply from the beginning.
-#   ramp_neumann        : false = the Neumann conditions also apply completely from the beginning
-#   Δt                  : size of the pseudo time steps. Inf = no storage terms, i.e. steady heat and fluid flow. This
-#                         requires a Dirichlet condition for each process, a finite Δt does not.
-#   reset_displacements : displacements in the results are relative to the equilibrium. Stresses always are total values.
-# initialH is only the starting point of the iteration here. Pore pressures cause stresses from p = 0 on, temperatures
-# from initialT on.
+"""
+    equilibrium!(dom; nsteps=10, ramp_neumann=true, Δt=Inf, reset_displacements=true)
+
+Find the state which is in equilibrium with all loads and boundary conditions at the first time `dom.timesteps[1]`.
+[`tsolve!`](@ref) then starts from this state and continues with the second time step.
+
+All conditions are frozen at the first time (`actt = 1`). The right hand side (body forces and Neumann conditions)
+is raised from 0 to its full value in `nsteps` pseudo time steps, the Dirichlet values apply from the beginning.
+- `ramp_neumann`: `false` = the Neumann conditions also apply completely from the beginning
+- `Δt`: size of the pseudo time steps. `Inf` = no storage terms, i.e. steady heat and fluid flow. This requires a
+  Dirichlet condition for each process, a finite `Δt` does not.
+- `reset_displacements`: displacements in the results are relative to the equilibrium. Stresses always are total values.
+
+`initialH` is only the starting point of the iteration here. Pore pressures cause stresses from `p = 0` on, temperatures
+from `initialT` on.
+"""
 function equilibrium!(dom::Domain; nsteps::Int=10, ramp_neumann::Bool=true, Δt::Float64=Inf, reset_displacements::Bool=true)
 	mma = dom.mma
 	dom.actt = 0
@@ -505,8 +514,12 @@ function equilibrium!(dom::Domain; nsteps::Int=10, ramp_neumann::Bool=true, Δt:
 	return nothing
 end
 
-# Solve all time steps. After equilibrium!, the first time step is already known.
-# Stops with an error if a step does not converge. The results of the steps before remain available in dom.
+"""
+    tsolve!(dom)
+
+Solve all time steps. After [`equilibrium!`](@ref), the first time step is already known.
+Stops with an error if a step does not converge. The results of the steps before remain available in `dom`.
+"""
 function tsolve!(dom::Domain)
 	mma = dom.mma
 	first_step = isempty(mma.Ueq) ? 1 : 2

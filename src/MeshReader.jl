@@ -2,6 +2,14 @@ module MeshReader
 
 using MshReader
 
+"""
+    GmshMesh(path)
+    GmshMesh(nodes, connectivity, elemPhysNums; boundaries)
+
+Mesh of triangles with 3, 6 or 10 nodes, from a file of Gmsh (MSH 4.1) or from other sources. The nodes of an element are
+numbered as in Gmsh: corners, nodes on the edges, interior nodes. `boundaries` contains the line elements of each named
+boundary, their end nodes come first.
+"""
 struct GmshMesh
 	nodes::Matrix{Float64}
 	connectivity::Vector{Vector{Int}} # triangles
@@ -33,7 +41,11 @@ struct GmshMesh
 	end
 end
 
-# Mesh of Tri3 elements with the corner nodes of a mesh of higher order, for nested meshes
+"""
+    cornerMesh(mesh)
+
+Mesh of Tri3 elements with the corner nodes of a mesh of higher order, for nested meshes.
+"""
 function cornerMesh(mesh::GmshMesh)
 	inds = sort(unique(reduce(vcat, [c[1:3] for c in mesh.connectivity])))
 	num = zeros(Int, size(mesh.nodes,1))

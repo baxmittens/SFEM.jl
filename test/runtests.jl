@@ -130,6 +130,7 @@ steel(σy) = MatPars(7000.0, 450.0, 1e-5, 1e-5, 1e-5, 50.0, 50.0, 0.0, 2.1e11, 0
 		@test result(mech,2,:U) ≈ mech.nodes[:,1:2].*[εx εy]
 		σref = mp.E*mp.α_Tx*ΔT # stress of the restrained expansion, the size of the round-off
 		@test largest(result(mech,2,:σ_avg) .- [σ 0.0 0.0]) < 1e-9*max(σ, σref)
+		@test largest(result(mech,2,:σ) .- [σ 0.0 0.0]) < 1e-9*max(σ, σref) # projected to the nodes
 	end
 
 	@testset "hydrostatic pressure" begin
@@ -165,6 +166,7 @@ steel(σy) = MatPars(7000.0, 450.0, 1e-5, 1e-5, 1e-5, 50.0, 50.0, 0.0, 2.1e11, 0
 		@test result(hydr,1,:p) ≈ hydrostatic
 		@test maximum(maximum(result(hydr,i,:p)-hydrostatic) for i in 1:n) > 1e3 # heating raises the pressure
 		@test result(heat,n,:ΔT) ≈ 50.0*(1.0.-y) rtol=1e-3 # steady at the end
+		@test largest(result(heat,n,:q) .- [0.0 -50.0*get(m,:matpars).k_y]) < 1e-2*50.0*get(m,:matpars).k_y # q = k*∇T at the nodes
 	end
 
 	### Comparison with OGS

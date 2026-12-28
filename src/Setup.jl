@@ -15,12 +15,25 @@ edges(::Type{Val{10}}) = (SVector{4,Int}(1,4,5,2), SVector{4,Int}(2,6,7,3), SVec
 defaultNips(nnodes) = Dict(3=>4, 6=>7, 10=>13)[nnodes]
 defaultNipsNeumann(nnodes) = Dict(3=>2, 6=>4, 10=>6)[nnodes]
 
+"""
+    ndofs(process)
+
+Number of unknowns of a process, for the keyword `dofoffset` of [`createProcess`](@ref).
+"""
 ndofs(pdom::ProcessDomain) = length(pdom.dofmap)
 
-# Indices of all nodes with coordinate val in direction dir (1 = x, 2 = y)
+"""
+    nodesAt(nodes, dir, val; atol=1e-9)
+
+Indices of all nodes with coordinate `val` in direction `dir` (1 = x, 2 = y).
+"""
 nodesAt(nodes, dir, val; atol=1e-9) = findall(x->isapprox(x,val,atol=atol), view(nodes,:,dir))
 
-# Indices of all nodes on the Physical Curve with the given name, or on several of them. End points are included.
+"""
+    nodesAt(mesh, boundary)
+
+Indices of all nodes on the Physical Curve with the given name, or on several of them. End points are included.
+"""
 nodesAt(mesh::GmshMesh, boundary::Union{String,Vector{String}}) = sort(unique(reduce(vcat, boundaryLines(mesh, boundary))))
 
 # Line elements (Gmsh node numbering) on the Physical Curve with the given name, or on several of them
@@ -32,8 +45,12 @@ function boundaryLines(mesh::GmshMesh, name::String)
 	return mesh.boundaries[name]
 end
 
-# State variables for each integration point and time step. All processes of a domain share them, thus use
-# the mesh with the highest order here.
+"""
+    createStates(mesh, nts; nips)
+
+State variables for each integration point and time step. All processes of a domain share them, thus use
+the mesh with the highest order here.
+"""
 createStates(mesh::GmshMesh, nts::Int; nips=defaultNips(length(mesh.connectivity[1]))) = createStates(mesh, Val{nips}, Val{nts})
 createStates(mesh::GmshMesh, ::Type{Val{NIPs}}, ::Type{Val{NTs}}) where {NIPs,NTs} = [ElementStateVars2D(Val{NIPs},Val{NTs}) for _ in mesh.connectivity]
 
@@ -87,10 +104,16 @@ function createLineElements(mesh::GmshMesh, lines::Vector{Vector{Int}}, ::Type{V
 	return els
 end
 
-# Create the ProcessDomain for process P on a mesh. The dofs are numbered node by node, starting after dofoffset.
-# With several processes in one Domain, dofoffset is the number of dofs of the processes before this one.
-# The Neumann condition fun_neumann(x, actt) acts on boundary, which is the name of a Physical Curve of the mesh, 
-# a vector of names, or a function. In the latter case, it acts on all edges whose nodes fulfill boundary(x).
+"""
+    createProcess(P, mesh, states, matpars, nts; dofoffset=0, boundary=nothing, fun_neumann=nothing, nips_neumann)
+
+Create the process `P` (`LinearElasticity`, `HeatConduction` or `HydraulicFlow`) on a mesh. The dofs are numbered node by
+node, starting after `dofoffset`. With several processes in one [`Domain`](@ref SFEM.Domains.Domain), `dofoffset` is the number of dofs of the
+processes before this one. `matpars` is either one set of parameters or a `Dict` physical group => parameters.
+
+The Neumann condition `fun_neumann(x, actt)` acts on `boundary`, which is the name of a Physical Curve of the mesh,
+a vector of names, or a function. In the latter case, it acts on all edges whose nodes fulfill `boundary(x)`.
+"""
 function createProcess(::Type{P}, mesh::GmshMesh, states, matpars, nts::Int; dofoffset::Int=0, boundary=nothing, fun_neumann=nothing, 
 	nips_neumann=defaultNipsNeumann(length(mesh.connectivity[1]))) where {P<:Process}
 	@assert length(states) == length(mesh.connectivity) "Meshes must be nested!"

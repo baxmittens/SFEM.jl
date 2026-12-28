@@ -4,17 +4,43 @@ using StaticArrays
 import LinearAlgebra
 import ...SFEM: Process, LinearElasticity, HeatConduction, HydraulicFlow
 
+"""
+    bodyforceT(x, matpars, actt)
+
+Heat source per volume, 0 by default. Loads are redefined for each computation:
+```julia
+import SFEM.Elements: bodyforceT
+bodyforceT(x, matpars, actt) = matpars.materialID == 3 ? 10.0 : 0.0
+```
+`x` is the position and `actt` the number of the time step. The result has to be a `Float64`. Global variables which are
+used here should be `const`.
+"""
 function bodyforceT(x, matpars, actt)
 	return 0.0
 end
+"""
+    bodyforceM(x, matpars, actt)
+
+Body force per mass as `SVector{2,Float64}`, 0 by default. It is multiplied by the density of the medium.
+"""
 function bodyforceM(x, matpars, actt)
 	return SVector{2,Float64}(0.0,0.0)
 end
 # Fluid source (volume per volume and time)
+"""
+    bodyforceH(x, matpars, actt)
+
+Source of water, volume per volume and time, 0 by default.
+"""
 function bodyforceH(x, matpars, actt)
 	return 0.0
 end
 # Gravitational acceleration acting on the pore fluid with density matpars.ϱ_w
+"""
+    gravityH(x, matpars, actt)
+
+Gravity acting on the pore water as `SVector{2,Float64}`, 0 by default. The gravity of the medium is `bodyforceM`.
+"""
 function gravityH(x, matpars, actt)
 	return SVector{2,Float64}(0.0,0.0)
 end
@@ -206,24 +232,31 @@ struct MatPars
 	kr_min::Float64
 	χ_S::Float64
 end
-# Parameters of the hydraulics and its couplings:
-#   k_Hx, k_Hy: permeability / dynamic viscosity of the fluid [m²/(Pa s)]
-#   S         : storage coefficient at constant strain [1/Pa]
-#   α_B       : Biot coefficient
-#   β         : fluid volume expelled per volume and kelvin at constant strain and pressure [1/K]
-#   ϱ_w       : density of the fluid (ϱ is the density of the saturated medium)
-# Variable density of the fluid, ϱ_w*(1 + β_wp*(p-p_w0) - β_wT*(T-T_w0)):
-#   β_wp, β_wT: compressibility [1/Pa] and thermal expansion [1/K]. Their effect on the storage is added to S and β.
-#   p_w0, T_w0: pressure and temperature belonging to ϱ_w
-# Unsaturated flow (Richards), van Genuchten and Mualem:
-#   vG_m, vG_p: exponent m (n = 1/(1-m)) and pressure scale [Pa]. vG_m = 0: always saturated
-#   S_res, S_max, kr_min: residual and maximum saturation, smallest relative permeability
-#   χ_S       : Bishop's parameter χ = S^χ_S, Inf = suction does not act on the mechanics
-# Pores. Necessary for unsaturated flow or a variable density:
-#   φ         : porosity
-#   c_w, λ_w  : specific heat capacity and thermal conductivity of the fluid. c_w > 0 adds the advective heat transport
-#
-# ϱ, c_p and k_x, k_y belong to the saturated medium, see porousMedium.
+"""
+    MatPars(ϱ, c_p, α_Tx, α_Ty, α_Tz, k_x, k_y, k_z, E, ν, σy, materialID; kwargs...)
+
+Material parameters. `ϱ`, `c_p` (heat capacity) and `k_x`, `k_y` (thermal conductivity) belong to the saturated medium, see also [`porousMedium`](@ref).
+
+Hydraulics and its couplings:
+- `k_Hx`, `k_Hy`: permeability / dynamic viscosity of the fluid [m²/(Pa s)]
+- `S`: storage coefficient at constant strain [1/Pa]
+- `α_B`: Biot coefficient
+- `β`: fluid volume expelled per volume and kelvin at constant strain and pressure [1/K]
+- `ϱ_w`: density of the fluid
+
+Variable density of the fluid, `ϱ_w*(1 + β_wp*(p-p_w0) - β_wT*(T-T_w0))`:
+- `β_wp`, `β_wT`: compressibility [1/Pa] and thermal expansion [1/K]. Their effect on the storage is added to `S` and `β`.
+- `p_w0`, `T_w0`: pressure and temperature belonging to `ϱ_w`
+
+Unsaturated flow (Richards), van Genuchten and Mualem:
+- `vG_m`, `vG_p`: exponent m (n = 1/(1-m)) and pressure scale [Pa]. `vG_m = 0`: always saturated
+- `S_res`, `S_max`, `kr_min`: residual and maximum saturation, smallest relative permeability
+- `χ_S`: Bishop's parameter `χ = S^χ_S`, `Inf` = suction does not act on the mechanics
+
+Pores, necessary for unsaturated flow or a variable density:
+- `φ`: porosity
+- `c_w`, `λ_w`: specific heat capacity and thermal conductivity of the fluid. `c_w > 0` adds the advective heat transport
+"""
 function MatPars(ϱ, c_p, α_Tx, α_Ty, α_Tz, k_x, k_y, k_z, E, ν, σy, materialID; k_Hx=0.0, k_Hy=k_Hx, S=0.0, α_B=1.0, β=0.0, ϱ_w=1000.0,
 	φ=0.0, c_w=0.0, λ_w=0.0, β_wp=0.0, β_wT=0.0, p_w0=0.0, T_w0=0.0, vG_m=0.0, vG_p=1.0, S_res=0.0, S_max=1.0, kr_min=1e-25, χ_S=1.0)
 	@assert 0.0 <= vG_m < 1.0 "vG_m has to be in [0,1)"
@@ -232,9 +265,13 @@ function MatPars(ϱ, c_p, α_Tx, α_Ty, α_Tz, k_x, k_y, k_z, E, ν, σy, materi
 		φ, c_w, λ_w, β_wp, β_wT, p_w0, T_w0, vG_m, vG_p, S_res, S_max, kr_min, χ_S)
 end
 
-# Isotropic porous medium from the properties of solid (_s) and fluid (_w). k is the permeability [m²], μ the viscosity.
-# Porosity mixing for density, heat capacity and thermal conductivity. The compressibility of the solid grains follows 
-# from the Biot coefficient. The remaining keywords are those of MatPars.
+"""
+    porousMedium(; ϱ_s, c_s, λ_s, α_T, E, ν, φ, k, μ, α_B, ϱ_w, c_w=0.0, λ_w=0.0, σy=Inf, materialID=0, kwargs...)
+
+Isotropic porous medium from the properties of solid (`_s`) and fluid (`_w`). `k` is the permeability [m²], `μ` the viscosity.
+Porosity mixing for density, heat capacity and thermal conductivity. The compressibility of the solid grains follows
+from the Biot coefficient. The remaining keywords are those of [`MatPars`](@ref).
+"""
 function porousMedium(; ϱ_s, c_s, λ_s, α_T, E, ν, φ, k, μ, α_B, ϱ_w, c_w=0.0, λ_w=0.0, σy=Inf, materialID=0, kwargs...)
 	@assert α_B >= φ "the Biot coefficient must not be smaller than the porosity"
 	ϱ = (1-φ)*ϱ_s + φ*ϱ_w

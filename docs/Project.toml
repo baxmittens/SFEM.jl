@@ -1,0 +1,11 @@
+[deps]
+DensePolynomials = "4caa147c-24d7-11e9-04f8-b31ba1333eda"
+Documenter = "e30172f5-a6a5-5a46-863b-614d45cd2de4"
+SFEM = "9025d195-ecaf-4e26-a5eb-f947d2bca681"
+
+[sources]
+DensePolynomials = {rev = "main", url = "https://github.com/baxmittens/DensePolynomials.jl"}
+SFEM = {path = ".."}
+
+[compat]
+Documenter = "1"
