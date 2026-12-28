@@ -85,7 +85,8 @@ function plotConvergence(history, problem)
 	codes = unique(h.code for h in sel)
 	quantity = "OGS" in codes && problem == "beam" ? :dx : :residual
 	quantity == :residual && (codes = ["SFEM"])
-	steps = sort(unique(Int(h.step) for h in sel if h.code == "SFEM"))
+	steps = sort(unique(Int(h.step) for h in sel if h.code in codes))
+	isempty(steps) && return nothing # e.g. all runs of SFEM failed
 	# Steps with a single iteration show nothing
 	nits(step) = count(h->h.step == step && h.code == "SFEM", sel)
 	several = filter(step->nits(step) > 1, steps)
@@ -126,7 +127,7 @@ end
 
 function plotAll(dir, runs, history)
 	with_theme(theme()) do
-		write(name, f) = save(joinpath(dir, "$name.png"), f, px_per_unit=2)
+		write(name, f) = isnothing(f) || save(joinpath(dir, "$name.png"), f, px_per_unit=2)
 		write("speed", plotSpeed(runs))
 		write("scaling", plotScaling(runs))
 		foreach(p->write("convergence_$p", plotConvergence(history, p)), unique(h.problem for h in history))

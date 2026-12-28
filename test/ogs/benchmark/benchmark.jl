@@ -4,7 +4,8 @@
 #   julia --project=. -e 'using Pkg; Pkg.instantiate()'     # once
 #   julia --project=. benchmark.jl --quick                  # short test of everything
 #   julia --project=. benchmark.jl                          # complete benchmark
-#   julia --project=. benchmark.jl --plot=results/...       # plot the results of a run again
+#   julia --project=. benchmark.jl --plot=results/...       # plot the results of a run again, also reads logs of OGS
+#                                                           # that are missing in the tables
 #
 # Options (name=value):
 #   --threads=1,2,4,8     default: 1, 2, 4, ... up to the number of cores
@@ -85,7 +86,8 @@ function parseSFEM(log, problem)
 end
 
 function parseOGS(log, problem)
-	occursin("OGS terminated", log) && !occursin(r"^(error|critical):"m, log) || return nothing
+	# The last line of a successful run depends on the version of OGS
+	occursin(r"OGS (terminated|completed) on", log) && !occursin(r"^(error|critical):"m, log) || return nothing
 	numbers = [parse(Int, m[1]) for m in eachmatch(r"Time step #(\d+) started", log)]
 	parts = split(log, r"Time step #\d+ started")[2:end]
 	first = problem == "trm" ? 21 : 1 # some versions also have a step 0. trm: the first 20 steps find the equilibrium
@@ -255,8 +257,37 @@ function benchmark(opts)
 	return dir
 end
 
+# Adds the runs of OGS whose logs exist, but which are missing in the tables
+function addMissingOGS(dir)
+	runs, history = Any[readCSV(joinpath(dir, "runs.csv"))...], Any[readCSV(joinpath(dir, "history.csv"))...]
+	logs = [(m[1], parse(Int, m[2]), m.match) for m in match.(r"^(beam|trm)_OGS_(\d+)\.log$", readdir(joinpath(dir, "logs"))) if !isnothing(m)]
+	added = String[]
+	for (problem,n,file) in sort(logs)
+		any(r->r.problem == problem && r.code == "OGS" && r.threads == n, runs) && continue
+		log = read(joinpath(dir, "logs", file), String)
+		steps = parseOGS(log, problem)
+		(isnothing(steps) || isempty(steps)) && (println("$file: no successful run"); continue)
+		m = match(r"direct linear solver (\w+)", log)
+		push!(runs, NamedTuple{Symbol.(COLUMNS)}(row(problem, "OGS", isnothing(m) ? "unknown" : m[1], n, steps, NaN)))
+		if !any(h->h.problem == problem && h.code == "OGS", history)
+			for (k,s) in enumerate(steps), i in eachindex(s.dx)
+				push!(history, (problem=problem, code="OGS", step=k, iteration=i, dx=s.dx[i], residual=s.res[i]))
+			end
+		end
+		push!(added, file)
+	end
+	isempty(added) && return
+	println("Added from the logs: ", join(added, ", "))
+	writeCSV(joinpath(dir, "runs.csv"), COLUMNS, runs)
+	writeCSV(joinpath(dir, "history.csv"), ("problem","code","step","iteration","dx","residual"), history)
+	summary = joinpath(dir, "summary.md")
+	failed = isfile(summary) ? [l[3:end] for l in readlines(summary) if startswith(l, "- ") && !any(f->endswith(l, f), added)] : String[]
+	writeSummary(summary, readCSV(joinpath(dir, "runs.csv")), failed)
+end
+
 opts = options(ARGS)
 dir = haskey(opts, "plot") ? abspath(opts["plot"]) : benchmark(opts)
+haskey(opts, "plot") && addMissingOGS(dir)
 include("plots.jl")
 plotAll(dir, readCSV(joinpath(dir, "runs.csv")), readCSV(joinpath(dir, "history.csv")))
 println("Figures and tables: ", dir)
