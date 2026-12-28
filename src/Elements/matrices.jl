@@ -1,3 +1,4 @@
+# Not used anymore (both methods), replaced by DetJs
 function smallDet(M::SMatrix{2,2,Float64,4})
 	@inbounds return (M[1,1]*M[2,2] - M[1,2]*M[2,1])
 end
@@ -58,6 +59,7 @@ function Blin0(::Type{Tri{2,10,NIPs,20}}, gradN::SMatrix{10,2,Float64,20}) where
     ]
 end
 
+# Not used anymore (all methods), the blocks of the coupled processes are assembled separately
 function combine(Kuu::SMatrix{6,6,T,36}, KuT::SMatrix{6,3,T,18}, KTT::SMatrix{3,3,T,9}) where {T}
     return vcat(hcat(Kuu, KuT), hcat(zeros(SMatrix{3,6,Float64,18}), KTT))
 end
@@ -86,6 +88,7 @@ end
 function hydraulic_conductivity(::Type{Val{2}}, matpars::MatPars)
     return SMatrix{2,2,Float64,4}(matpars.k_Hx,0.,0.,matpars.k_Hy)
 end
+# Not used anymore: only by response1, response uses α_Tx, α_Ty, α_Tz directly
 function thermal_expansivity(::Type{Val{2}}, matpars::MatPars)
     # plane strain: the suppressed out-of-plane expansion acts in-plane via ν
     ν,α_Tz = matpars.ν,matpars.α_Tz
@@ -144,6 +147,7 @@ end
         return $tup
     end
 end
+# Not used anymore: Blin0 is called for each integration point in processes.jl
 @generated function el𝐁s(::Type{Tri{DIM, NNODES, NIPs, DIMtimesNNodes}}, grad𝐍s::NTuple{NIPs, SMatrix{NNODES,DIM,Float64,DIMtimesNNodes}}) where {DIM,NNODES, DIMtimesNNodes, NIPs}
     exprs = Vector{Expr}()
     for ip = 1:NIPs

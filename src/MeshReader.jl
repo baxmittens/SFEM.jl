@@ -24,6 +24,22 @@ struct GmshMesh
 		end
 		return new(nodesCoordMat, connectivity[inds_tri], connectivity[inds_line], physicalNames, elemPhysNums[inds_tri], boundaries)
 	end
+	# Mesh from other sources. The nodes of an element are numbered as in Gmsh: corners, nodes on the edges, interior nodes.
+	# boundaries contains the line elements of each named boundary, their end nodes come first.
+	function GmshMesh(nodes::Matrix{Float64}, connectivity::Vector{Vector{Int}}, elemPhysNums::Vector{Int}=zeros(Int,length(connectivity)); 
+		boundaries::Dict{String,Vector{Vector{Int}}}=Dict{String,Vector{Vector{Int}}}())
+		@assert all(c->length(c) in (3,6,10), connectivity) "expected a mesh of Tri3, Tri6 or Tri10 elements"
+		return new(nodes, connectivity, reduce(vcat, values(boundaries), init=Vector{Int}[]), collect(keys(boundaries)), elemPhysNums, boundaries)
+	end
+end
+
+# Mesh of Tri3 elements with the corner nodes of a mesh of higher order, for nested meshes
+function cornerMesh(mesh::GmshMesh)
+	inds = sort(unique(reduce(vcat, [c[1:3] for c in mesh.connectivity])))
+	num = zeros(Int, size(mesh.nodes,1))
+	num[inds] .= eachindex(inds)
+	boundaries = Dict{String,Vector{Vector{Int}}}(name=>[num[l[1:2]] for l in lines] for (name,lines) in mesh.boundaries)
+	return GmshMesh(mesh.nodes[inds,:], [num[c[1:3]] for c in mesh.connectivity], mesh.elemPhysNums, boundaries=boundaries)
 end
 
 # Number => name of all physical curves. MshFileReader returns the names without their numbers.

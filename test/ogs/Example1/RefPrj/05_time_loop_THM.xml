@@ -124,9 +124,9 @@
     </process>
 </processes>
 <output>
-    <meshes>
+    <!--meshes>
         <mesh>bulkid_repo</mesh>
-    </meshes>
+    </meshes-->
     <prefix>res_{:meshname}</prefix>
     <type>XDMF</type>
     <timesteps>

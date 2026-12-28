@@ -1,3 +1,4 @@
+# only for checking materialTangent by finite differences
 @generated function grad(f::Function,σ::SVector{3,Float64})
 	exprs = Vector{Expr}()
 	for j = 1:3
@@ -12,10 +13,11 @@
 	end
 end
 
-function response1(matpars, εtr::SVector{3,Float64}, εpl::SVector{3,Float64}, ΔT=0.0)
-    ℂ = MaterialStiffness(Val{2}, matpars)
-    αT = thermal_expansivity(Val{2}, matpars)
-	return ℂ * (εtr - αT.*ΔT), εpl
+# scalar argument, derivative of the stress with respect to the temperature in processes.jl
+function grad(f::Function,σ::Float64)
+	h = 1e-8
+	gradσ = (f(σ+h)[1]-f(σ)[1])/h
+	return gradσ
 end
 
 using LinearAlgebra, StaticArrays
@@ -25,8 +27,10 @@ using LinearAlgebra, StaticArrays
 # plastic strain needs no storage: εpl33 = -(εpl11 + εpl22).
 
 # Pressure p, deviator (s11, s22, s12) and von Mises stress of the stress belonging to the
-# elastic strain εtr - εpl - εth, including the out-of-plane components
-function elasticStress(matpars, εtr::SVector{3,Float64}, εpl::SVector{3,Float64}, ΔT=0.0)
+# elastic strain εtr - εpl - εth, including the out-of-plane components. σ0 = (σ11, σ22, σ33, σ12) is the initial 
+# stress, i.e. the stress for εtr = εpl = εth = 0.
+const NOSTRESS = zero(SVector{4,Float64})
+function elasticStress(matpars, εtr::SVector{3,Float64}, εpl::SVector{3,Float64}, ΔT=0.0, σ0=NOSTRESS)
     E, ν = matpars.E, matpars.ν
     G = E/(2*(1+ν))
     K = E/(3*(1-2*ν))
@@ -35,21 +39,22 @@ function elasticStress(matpars, εtr::SVector{3,Float64}, εpl::SVector{3,Float6
     e33 = εpl[1] + εpl[2] - matpars.α_Tz*ΔT
     γ12 = εtr[3] - εpl[3]
     evol = e11 + e22 + e33
-    s = SVector{3,Float64}(2*G*(e11-evol/3), 2*G*(e22-evol/3), G*γ12)
+    p0 = (σ0[1] + σ0[2] + σ0[3])/3
+    s = SVector{3,Float64}(2*G*(e11-evol/3) + σ0[1]-p0, 2*G*(e22-evol/3) + σ0[2]-p0, G*γ12 + σ0[4])
     s33 = -(s[1] + s[2])
     seq = sqrt(1.5*(s[1]^2 + s[2]^2 + s33^2 + 2*s[3]^2))
-    return K*evol, s, seq
+    return K*evol + p0, s, seq
 end
 
 # In-plane components of the stress deviator (s33 = -(s11 + s22)); εpl is the updated plastic strain
-function σ_eq(matpars, εtr::SVector{3,Float64}, εpl::SVector{3,Float64}, ΔT=0.0)
-    return elasticStress(matpars, εtr, εpl, ΔT)[2]
+function σ_eq(matpars, εtr::SVector{3,Float64}, εpl::SVector{3,Float64}, ΔT=0.0, σ0=NOSTRESS)
+    return elasticStress(matpars, εtr, εpl, ΔT, σ0)[2]
 end
 
 # Radial return; returns the stress and the updated plastic strain
-function response(matpars, εtr::SVector{3,Float64}, εpl::SVector{3,Float64}, ΔT=0.0)
+function response(matpars, εtr::SVector{3,Float64}, εpl::SVector{3,Float64}, ΔT=0.0, σ0=NOSTRESS)
     σy = matpars.σy
-    p, s, seq = elasticStress(matpars, εtr, εpl, ΔT)
+    p, s, seq = elasticStress(matpars, εtr, εpl, ΔT, σ0)
     m = SVector{3,Float64}(1.0, 1.0, 0.0)
     if seq <= σy
         return s + p*m, εpl
@@ -62,9 +67,9 @@ function response(matpars, εtr::SVector{3,Float64}, εpl::SVector{3,Float64}, �
 end
 
 # Consistent (algorithmic) tangent dσ/dεtr of response
-function materialTangent(matpars, εtr::SVector{3,Float64}, εpl::SVector{3,Float64}, ΔT=0.0)
+function materialTangent(matpars, εtr::SVector{3,Float64}, εpl::SVector{3,Float64}, ΔT=0.0, σ0=NOSTRESS)
     σy = matpars.σy
-    _, s, seq = elasticStress(matpars, εtr, εpl, ΔT)
+    _, s, seq = elasticStress(matpars, εtr, εpl, ΔT, σ0)
     # At the start of a load step, all points that yielded before lie exactly on the yield surface.
     # Without the tolerance, round-off decides there between elastic and (singular) plastic tangent.
     if seq <= σy*(1+1e-8)
@@ -79,72 +84,6 @@ function materialTangent(matpars, εtr::SVector{3,Float64}, εpl::SVector{3,Floa
     n = sqrt(1.5)/seq*s # s/|s|
     return K*mm + 2*G*σy/seq*(Idev - n*transpose(n))
 end
-
-function ipStiffness(state, matpars, 𝐁, nodalU, εpl, detJ, w, ΔT=0.0)
-	𝐁tr = transpose(𝐁)
-	εtr = 𝐁*nodalU
-	ℂ = materialTangent(matpars, εtr, εpl, ΔT)
-	#ℂ = grad(x->response(matpars, x, εpl, ΔT), εtr)
-	dVw = detJ*w
-	return 𝐁tr*ℂ*𝐁*dVw
-end
-
-function ipRint(state, matpars, 𝐁, 𝐍, nodalU, εpl, detJ, w, X0, actt, ΔT=0.0)
-	dVw = detJ*w
-	εtr = 𝐁*nodalU
-	σtr = response(matpars, εtr, εpl, ΔT)[1]
-	b = transpose(NMat(𝐍))*bodyforceM(X0, matpars, actt)*matpars.ϱ
-	return transpose(𝐁)*σtr*dVw - b*dVw
-end
-
-@generated function elStiffness(::Type{Val{NIPs}}, ::Type{Val{NNODES}}, ::Type{Val{DIM}}, state, matpars, 𝐁s, 𝐍s, nodalU, εpls, detJs, wips, X0s, actt) where {NIPs,NNODES,DIM}
-	DIMTimesNNODES = DIM*NNODES
-	DIMTimesNNODESSQ = DIMTimesNNODES*DIMTimesNNODES
-	body = Expr(:block)
-	for ip in 1:NIPs
-		push!(body.args, quote
-			Rel += ipRint(state[$ip], matpars, 𝐁s[$ip], 𝐍s[$ip], nodalU, εpls[$ip], detJs[$ip], wips[$ip], X0s[$ip], actt)
-            Kel += ipStiffness(state[$ip], matpars, 𝐁s[$ip], nodalU, εpls[$ip], detJs[$ip], wips[$ip])
-		end)
-	end
-	return quote
-		Rel = zero(SVector{$DIMTimesNNODES, Float64})
-        Kel = zero(SMatrix{$DIMTimesNNODES,$DIMTimesNNODES,Float64,$DIMTimesNNODESSQ})
-        $body
-        return Kel, Rel
-	end
-end
-
-function elStiffnessVals(el::Tri{DIM, NNODES, NIPs, DIMtimesNNodes}, d𝐍s::NTuple{NIPs, SMatrix{NNODES,DIM,Float64,DIMtimesNNodes}}, 𝐍s::NTuple{NIPs, SVector{NNODES,Float64}}, elX0::SMatrix{DIM,NNODES,Float64,DIMtimesNNodes}, dofmap, U, actt) where {DIM, NNODES, NIPs, DIMtimesNNodes}
-	eldofs = dofmap[SVector{DIM,Int}(1:DIM),el.inds][:]
-	nodalU = U[eldofs]
-	#X0s = ntuple(ip->elX0*𝐍s[ip], NIPs)
-	#Js = ntuple(ip->elX0*d𝐍s[ip], NIPs)
-	#detJs = ntuple(ip->smallDet(Js[ip]), NIPs)
-	#@assert all(detJs .> 0) "error: det(J) < 0"
-	#invJs = ntuple(ip->inv(Js[ip]), NIPs)
-	#grad𝐍s = ntuple(ip->d𝐍s[ip]*invJs[ip], NIPs)
-	#𝐁s = ntuple(ip->Blin0(Tri{DIM, NNODES, NIPs, DIMtimesNNodes}, grad𝐍s[ip]), NIPs)
-	X0s = elX0s(elX0, 𝐍s)
-	Js = Jacobis(elX0, d𝐍s)
-	detJs = DetJs(Js)
-	@assert all(detJs .> 0) "error: det(J) < 0"
-	invJs = elInvJs(Js)
-	grad𝐍s = Grad𝐍s(d𝐍s, invJs)
-	𝐁s = el𝐁s(Tri{DIM, NNODES, NIPs, DIMtimesNNodes}, grad𝐍s)
-	if actt == 1
-		εpls = ntuple(ip->SVector{3,Float64}(0.,0.,0.), NIPs)
-	else
-		εpls = ntuple(ip->el.state.state[ip].εpl[actt-1], NIPs)
-	end
-	return 𝐁s, 𝐍s, nodalU, εpls, detJs, X0s
-end
-
-function elStiffness(el::Tri{DIM, NNODES, NIPs, DIMtimesNNodes}, matpars, dofmap, U, shapeFuns, actt) where {DIM, NNODES, NIPs, DIMtimesNNodes}
-	𝐁s, 𝐍s, nodalU, εpls, detJs, X0s = elStiffnessVals(el, shapeFuns.d𝐍s, shapeFuns.𝐍s, el.nodes, dofmap, U, actt)
-	return elStiffness(Val{NIPs}, Val{NNODES}, Val{DIM}, el.state.state, el.matpars, 𝐁s, 𝐍s, nodalU, εpls, detJs, shapeFuns.wips, X0s, actt)
-end
-
 function elFM(fun::Function, 𝐍, X0, detJ, w::Float64, actt)
 	dVw = detJ*w
 	return transpose(NMat(𝐍))*fun(X0, actt)*dVw
@@ -245,18 +184,4 @@ end
 
 function elPost(el::Tri{DIM, NNODES, NIPs, DIMtimesNNodes}, shapeFuns, actt) where {DIM, NNODES, NIPs, DIMtimesNNodes}
 	return elPost(el, shapeFuns.d𝐍s, shapeFuns.𝐍s, el.nodes, shapeFuns.wips, actt)
-end
-
-function updateTrialStates!(::Type{LinearElasticity}, state::IPStateVars2D, matpars, 𝐁, nodalU, actt)
-	εtr = 𝐁*nodalU
-	εpl = actt>1 ? state.εpl[actt-1] : zeros(SVector{3,Float64})
-	state.σtr,state.εpltr = response(matpars, εtr, εpl)
-	state.σ_eq_tr = σ_eq(matpars, εtr, state.εpltr)
-	return nothing
-end
-
-function updateTrialStates!(::Type{LinearElasticity}, el::Tri{DIM, NNODES, NIPs, DIMtimesNNodes}, dofmap, U, shapeFuns, actt) where {DIM, NNODES, NIPs, DIMtimesNNodes}
-	𝐁s, _, nodalU, _, _, _ = elStiffnessVals(el, shapeFuns.d𝐍s, shapeFuns.𝐍s, el.nodes, dofmap, U, actt)
-	foreach((ipstate,𝐁)->updateTrialStates!(LinearElasticity, ipstate, el.matpars, 𝐁, nodalU, actt), el.state.state, 𝐁s)
-	return nothing
 end

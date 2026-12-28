@@ -5,7 +5,7 @@
             <type>PerComponentDeltaX</type>
             <norm_type>NORM2</norm_type>
             <abstols>1e-5 1e-3 1e-5 1e-5</abstols>
-            <reltols>1e-3 1e-3 1e-2 1e-2</reltols>
+            <reltols>1e-8 1e-8 1e-8 1e-8</reltols>
         </convergence_criterion>
         <time_discretization>
             <type>BackwardEuler</type>
@@ -124,9 +124,9 @@
     </process>
 </processes>
 <output>
-    <meshes>
+    <!--meshes>
         <mesh>bulkid_repo</mesh>
-    </meshes>
+    </meshes-->
     <prefix>res_{:meshname}</prefix>
     <type>XDMF</type>
     <timesteps>
@@ -169,7 +169,7 @@
         <variable>pressure_interpolated</variable>
         <variable>temperature_interpolated</variable>
         <variable>sigma</variable>
-        <variable>stress_avg</variable>
+        <variable>sigma_avg</variable>
         <variable>epsilon</variable>
         <variable>MaterialIDs</variable>
     </variables>

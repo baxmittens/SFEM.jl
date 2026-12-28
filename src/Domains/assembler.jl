@@ -100,6 +100,14 @@ function assembleMass!(I::Vector{Int}, J::Vector{Int}, V::Vector{Float64}, els::
     return sparse(I, J, V, ndofs, ndofs)
 end
 
+# A[inds,:] .+= Ael without temporary matrices
+function addRows!(A::Matrix{Float64}, inds, Ael::SMatrix{N,M,Float64}) where {N,M}
+    @inbounds for j in 1:M, i in 1:N
+        A[inds[i],j] += Ael[i,j]
+    end
+    return nothing
+end
+
 function assemblePost!(σ::Matrix{Float64}, σ_eq::Matrix{Float64}, εpl::Matrix{Float64}, els::Vector{T}, elMats::Vector{Tuple{SMatrix{N, M, Float64, NM}, SMatrix{N, M, Float64, NM}, SMatrix{N, M, Float64, NM}}}, ndofs) where {N,M,NM,T<:Tri}
     k = 1
     nels = length(els)
@@ -107,9 +115,9 @@ function assemblePost!(σ::Matrix{Float64}, σ_eq::Matrix{Float64}, εpl::Matrix
     fill!(σ_eq,0.0)
     fill!(εpl,0.0)
     @inbounds for (i,el) in enumerate(els)
-        σ[el.inds,:] .+= elMats[i][1]
-        σ_eq[el.inds,:] .+= elMats[i][2]
-        εpl[el.inds,:] .+= elMats[i][3]
+        addRows!(σ, el.inds, elMats[i][1])
+        addRows!(σ_eq, el.inds, elMats[i][2])
+        addRows!(εpl, el.inds, elMats[i][3])
     end
     return nothing
 end
@@ -118,7 +126,35 @@ function assemblePostT!(q::Matrix{Float64}, els::Vector{T}, elMats::Vector{SMatr
     nels = length(els)
     fill!(q,0.0)
     @inbounds for (i,el) in enumerate(els)
-        q[el.inds,:] .+= elMats[i]
+        addRows!(q, el.inds, elMats[i])
     end
     return nothing
+end
+
+# A[rows,cols] with the position of each entry in the nonzeros of A. rows has to be sorted.
+function subMatrix(A::SparseMatrixCSC, rows::Vector{Int}, cols::Vector{Int})
+    @assert issorted(rows)
+    newrow = zeros(Int, size(A,1))
+    newrow[rows] .= eachindex(rows)
+    colptr, rowval, inds = ones(Int, length(cols)+1), Int[], Int[]
+    for (j,col) in enumerate(cols)
+        for k in nzrange(A, col)
+            row = newrow[A.rowval[k]]
+            if row > 0
+                push!(rowval, row)
+                push!(inds, k)
+            end
+        end
+        colptr[j+1] = length(rowval)+1
+    end
+    return SubMatrix(SparseMatrixCSC(length(rows), length(cols), colptr, rowval, A.nzval[inds]), inds)
+end
+
+# Copy the current values of A
+function update!(sub::SubMatrix, A::SparseMatrixCSC)
+    nzval, inds, vals = sub.K.nzval, sub.inds, A.nzval
+    @threads for k in eachindex(inds)
+        @inbounds nzval[k] = vals[inds[k]]
+    end
+    return sub.K
 end

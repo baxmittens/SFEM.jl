@@ -4,8 +4,8 @@ LinearAlgebra.BLAS.set_num_threads(Base.Threads.nthreads())
 
 using StaticArrays
 import SFEM: LinearElasticity, HeatConduction, HydraulicFlow
-import SFEM.Elements: MatPars, bodyforceM, bodyforceT, bodyforceH, gravityH
-import SFEM.MeshReader: GmshMesh
+import SFEM.Elements: MatPars, porousMedium, bodyforceM, bodyforceT, bodyforceH, gravityH
+import SFEM.MeshReader: GmshMesh, cornerMesh
 import SFEM.Domains: Domain, tsolve!, equilibrium!
 import SFEM.Setup: createStates, createProcess, ndofs, nodesAt
 

@@ -7,7 +7,7 @@ using LinearAlgebra
 using Printf
 import ..MeshReader: GmshMesh
 import ..Elements: GenericRefElement, EvaluatedShapeFunctions, saveHistory!, Tri, elMass, elPost, elPostT, elPostH, updateTrialStates!, initStates!, 
-	σ_avg, σ_eq_avg, RefEl, flatten_tuple, _NIPs, elFM, elFT, elSystem, ndofsNode, coupledPairs
+	σ_avg, σ_eq_avg, S_avg, initStress!, RefEl, flatten_tuple, _NIPs, elFM, elFT, elSystem, ndofsNode, coupledPairs
 import ..IntegrationRules: gaussSimplex
 import ...SFEM: Process, LinearElasticity, HeatConduction, HydraulicFlow
 
@@ -62,7 +62,9 @@ end
 
 # Several coupled processes on nested meshes, e.g. (mechanics,), (mechanics, heat) or (mechanics, heat, hydraulics).
 #   dirichletM/T/H(ΔU, U, nodes, dofmap, actt): sets the increments ΔU of the prescribed dofs and returns their indices
-#   initialH(x): initial pore pressure
+#   initialH(x), initialT(x): initial pore pressure and temperature. The initial temperature causes no stresses.
+#   initialσ(x): initial effective stress (σ11, σ22, σ33, σ12)
+#   maxiter: maximum number of Newton iterations per step
 mutable struct Domain{T}
 	processes::T
 	mma::DomainMalloc
@@ -80,7 +82,11 @@ mutable struct Domain{T}
 	dirichletT::Union{Nothing,Function}
 	dirichletH::Union{Nothing,Function}
 	initialH::Union{Nothing,Function}
-	function Domain(processes::T, timesteps::Vector{Float64}; dirichletM = nothing, dirichletT = nothing, dirichletH = nothing, initialH = nothing) where {T}
+	initialT::Union{Nothing,Function}
+	initialσ::Union{Nothing,Function}
+	maxiter::Int
+	function Domain(processes::T, timesteps::Vector{Float64}; dirichletM = nothing, dirichletT = nothing, dirichletH = nothing, 
+		initialH = nothing, initialT = nothing, initialσ = nothing, maxiter::Int = 10) where {T}
 		
 		@assert all(map(x->length(x.els), processes) .== length(processes[1].els))
 		Ps = map(processType, processes)
@@ -97,7 +103,7 @@ mutable struct Domain{T}
 		mma = DomainMalloc(length(processes), ndofs, eldofs, sum(((i,j),)->length(ranges[i])*length(ranges[j]), pairs))
 		buildIJ!(mma, pairs, ranges)
 
-		return new{T}(processes, mma, ndofs, nels, Int[], Int[], timesteps, 0, 0, 1.0, 1.0, 1.0, dirichletM, dirichletT, dirichletH, initialH)
+		return new{T}(processes, mma, ndofs, nels, Int[], Int[], timesteps, 0, 0, 1.0, 1.0, 1.0, dirichletM, dirichletT, dirichletH, initialH, initialT, initialσ, maxiter)
 	end
 end
 
@@ -141,6 +147,7 @@ function setBCandUCMaps!(dom::Domain)
 	append!(dom.ucmap, setdiff(1:dom.ndofs, dom.cmap))
 	resize!(dom.mma.Ftmp, length(dom.ucmap))
 	empty!(dom.mma.luKglob) # belongs to the previous ucmap
+	empty!(dom.mma.Ksub)
 	return nothing
 end
 
@@ -207,9 +214,15 @@ function solveSystem!(dom::Domain)
 	t1 = time()
 	Kglob = first(dom.mma.Kglob)
 	F,ΔU,U,Ftmp = dom.mma.F,dom.mma.ΔU,dom.mma.U,dom.mma.Ftmp
-	mul!(Ftmp, Kglob[ucmap, cmap], ΔU[cmap])
+	Ksub = dom.mma.Ksub
+	if isempty(Ksub)
+		push!(Ksub, subMatrix(Kglob, ucmap, ucmap), subMatrix(Kglob, ucmap, cmap))
+	else
+		foreach(sub->update!(sub, Kglob), Ksub)
+	end
+	Klgobuc, Kglobc = Ksub[1].K, Ksub[2].K
+	mul!(Ftmp, Kglobc, ΔU[cmap])
 	Ftmp .= F[ucmap] .- Ftmp
-	Klgobuc = Kglob[ucmap, ucmap]
 	
 	if isempty(dom.mma.luKglob)
 		luKglob = lu(Klgobuc)
@@ -225,6 +238,7 @@ function solveSystem!(dom::Domain)
 	return nothing
 end
 
+# Not used anymore: newtonraphson! calls assembleSystem! and solveSystem! directly
 function solve!(dom::Domain)
 	assembleSystem!(dom)
 	solveSystem!(dom)
@@ -282,13 +296,22 @@ function initStates!(dom::Domain)
 	return nothing
 end
 
+# [fun(el) for el in els] with threads. All results must have the same type.
+function mapElements(fun::F, els::Vector{<:Tri}) where {F}
+	res = Vector{typeof(fun(els[1]))}(undef, length(els))
+	@threads for i in eachindex(els)
+		res[i] = fun(els[i])
+	end
+	return res
+end
+
 function postSolve!(pdom::ProcessDomain{LinearElasticity, T}, U, Uref, actt) where {T}
-	elPosts = [elPost(el, pdom.shapeFuns, actt) for el in pdom.els];
+	elPosts = mapElements(el->elPost(el, pdom.shapeFuns, actt), pdom.els)
 	assemblePost!(pdom.mma.σ, pdom.mma.σ_eq, pdom.mma.εpl, pdom.els, elPosts, pdom.nnodes)
 	pdom.postdata.timesteps[actt].pdat[:U] .= transpose(U[pdom.dofmap] .- Uref[pdom.dofmap])
-	pdom.postdata.timesteps[actt].pdat[:σ] .= pdom.MMat \ pdom.mma.σ
-	pdom.postdata.timesteps[actt].pdat[:σ_eq] .= pdom.MMat \ pdom.mma.σ_eq
-	pdom.postdata.timesteps[actt].pdat[:εpl] .= pdom.MMat \ pdom.mma.εpl
+	ldiv!(pdom.postdata.timesteps[actt].pdat[:σ], pdom.MMat, pdom.mma.σ)
+	ldiv!(pdom.postdata.timesteps[actt].pdat[:σ_eq], pdom.MMat, pdom.mma.σ_eq)
+	ldiv!(pdom.postdata.timesteps[actt].pdat[:εpl], pdom.MMat, pdom.mma.εpl)
 	σ_avg_mat = pdom.postdata.timesteps[actt].pdat[:σ_avg]
 	σ_eq_avg_mat = pdom.postdata.timesteps[actt].pdat[:σ_eq_avg]
 	@threads for i in 1:pdom.nels
@@ -299,18 +322,19 @@ function postSolve!(pdom::ProcessDomain{LinearElasticity, T}, U, Uref, actt) whe
 	return nothing
 end
 function postSolve!(pdom::ProcessDomain{HeatConduction, T}, U, Uref, actt) where {T}
-	elPosts = [elPostT(el, pdom.shapeFuns, actt) for el in pdom.els];
+	elPosts = mapElements(el->elPostT(el, pdom.shapeFuns, actt), pdom.els)
 	assemblePostT!(pdom.mma.q, pdom.els, elPosts, pdom.nnodes)
 	pdom.postdata.timesteps[actt].pdat[:ΔT] .= transpose(U[pdom.dofmap])
-	pdom.postdata.timesteps[actt].pdat[:q] .= pdom.MMat \ pdom.mma.q
+	ldiv!(pdom.postdata.timesteps[actt].pdat[:q], pdom.MMat, pdom.mma.q)
 	return nothing
 end
 
 function postSolve!(pdom::ProcessDomain{HydraulicFlow, T}, U, Uref, actt) where {T}
-	elPosts = [elPostH(el, pdom.shapeFuns, actt) for el in pdom.els];
+	elPosts = mapElements(el->elPostH(el, pdom.shapeFuns, actt), pdom.els)
 	assemblePostT!(pdom.mma.q, pdom.els, elPosts, pdom.nnodes)
 	pdom.postdata.timesteps[actt].pdat[:p] .= transpose(U[pdom.dofmap])
-	pdom.postdata.timesteps[actt].pdat[:qH] .= pdom.MMat \ pdom.mma.q
+	ldiv!(pdom.postdata.timesteps[actt].pdat[:qH], pdom.MMat, pdom.mma.q)
+	pdom.postdata.timesteps[actt].pdat[:S_avg] .= S_avg.(pdom.els, actt)
 	return nothing
 end
 
@@ -319,9 +343,16 @@ function postSolve!(dom::Domain)
 	return nothing
 end
 
+# Each element has its own state variables, thus the elements are independent of each other
+function saveHistory!(els::Vector{<:Tri}, actt::Int)
+	@threads for el in els
+		saveHistory!(el, actt)
+	end
+	return nothing
+end
 function saveHistory!(dom::Domain)
 	updateTrialStates!(dom)
-	foreach(el->saveHistory!(el, dom.actt), dom.processes[1].els) 
+	saveHistory!(dom.processes[1].els, dom.actt)
 	return nothing
 end
 
@@ -338,7 +369,7 @@ function newtonraphson!(dom::Domain)
 	converged = false
 	str = "\nconvergence history"
 	@info "Start Newton-Raphson iteration"
-	while numit < 10
+	while numit < dom.maxiter
 		assembleSystem!(dom)
 		# The first iteration applies the Dirichlet values and always has to be solved. After that, the
 		# residual shows convergence without another factorization. It cannot get small relative to the
@@ -388,20 +419,40 @@ function postprocess!(dom::Domain)
 	return nothing
 end
 
-# Start from u = 0, ΔT = 0, p = initialH(x) without any history. The displacements in the results are relative
-# to mma.Uref, and the pressure in mma.Uref causes no stresses. Here, this is the initial pressure.
+initial(dom::Domain, ::Type{LinearElasticity}) = nothing
+initial(dom::Domain, ::Type{HeatConduction}) = dom.initialT
+initial(dom::Domain, ::Type{HydraulicFlow}) = dom.initialH
+
+# Start from u = 0, ΔT = initialT(x), p = initialH(x) without any history. The displacements in the results are relative
+# to mma.Uref, and the temperature and the pressure in mma.Uref cause no stresses. Here, these are the initial values. 
+# If initialσ is given, the initial effective stress is known and the pressure acts completely.
 function initialState!(dom::Domain)
 	mma = dom.mma
 	fill!(mma.U, 0.0)
 	for pdom in dom.processes
-		if processType(pdom) === HydraulicFlow && !isnothing(dom.initialH)
-			mma.U[pdom.dofmap] .= transpose(map(dom.initialH, eachrow(pdom.nodes)))
+		fun = initial(dom, processType(pdom))
+		if !isnothing(fun)
+			mma.U[pdom.dofmap] .= transpose(map(fun, eachrow(pdom.nodes)))
 		end
 	end
 	mma.Uprev .= mma.U
 	mma.Uref .= mma.U
 	empty!(mma.Ueq)
 	initStates!(dom)
+	if !isnothing(dom.initialσ)
+		fillReference!(dom, HydraulicFlow, 0.0)
+		pdom = dom.processes[1]
+		foreach(el->initStress!(el, pdom.shapeFuns, dom.initialσ), pdom.els)
+	end
+	return nothing
+end
+
+function fillReference!(dom::Domain, ::Type{P}, val) where {P<:Process}
+	for pdom in dom.processes
+		if processType(pdom) === P
+			dom.mma.Uref[pdom.dofmap] .= val
+		end
+	end
 	return nothing
 end
 
@@ -419,12 +470,13 @@ end
 #   Δt                  : size of the pseudo time steps. Inf = no storage terms, i.e. steady heat and fluid flow. This
 #                         requires a Dirichlet condition for each process, a finite Δt does not.
 #   reset_displacements : displacements in the results are relative to the equilibrium. Stresses always are total values.
-# initialH is only the starting point of the iteration here. Pore pressures cause stresses from p = 0 on.
+# initialH is only the starting point of the iteration here. Pore pressures cause stresses from p = 0 on, temperatures
+# from initialT on.
 function equilibrium!(dom::Domain; nsteps::Int=10, ramp_neumann::Bool=true, Δt::Float64=Inf, reset_displacements::Bool=true)
 	mma = dom.mma
 	dom.actt = 0
 	initialState!(dom)
-	fill!(mma.Uref, 0.0)
+	fillReference!(dom, HydraulicFlow, 0.0)
 	setBCandUCMaps!(dom)
 	if isinf(Δt)
 		for pdom in dom.processes
@@ -473,12 +525,14 @@ function tsolve!(dom::Domain)
 		if !solveStep!(dom)
 			empty!(mma.Kglob)
 			empty!(mma.luKglob)
+			empty!(mma.Ksub)
 			error("No convergence in step $i of $(length(dom.timesteps)) (t=$t). This step was not stored, the results up to step $(i-1) are available. Try smaller steps.")
 		end
 		postprocess!(dom)
 	end
 	empty!(mma.Kglob)
 	empty!(mma.luKglob)
+	empty!(mma.Ksub)
 	return nothing
 end
 

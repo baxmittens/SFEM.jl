@@ -24,11 +24,18 @@ struct ProcessDomainMalloc{ENNODES1,ENNODES2,ENNODESSQ}
 	end
 end
 
+# Submatrix K of the global matrix and the position of its nonzeros in those of the global matrix. The structure stays the
+# same in all iterations, thus only the values have to be copied, see subMatrix and update! in assembler.jl
+struct SubMatrix
+	K::SparseMatrixCSC{Float64, Int64}
+	inds::Vector{Int}
+end
+
 struct DomainMalloc
 	U::Vector{Float64}
 	ΔU::Vector{Float64}
 	Uprev::Vector{Float64} # last converged step
-	Uref::Vector{Float64} # reference state, see initReference!
+	Uref::Vector{Float64} # reference state, see initialState!
 	Ueq::Vector{Float64} # result of equilibrium!, empty if it was not called
 	F::Vector{Float64}
 	Ftmp::Vector{Float64}
@@ -50,6 +57,7 @@ struct DomainMalloc
 	Kglob::Vector{SparseMatrixCSC{Float64, Int64}}
 	idxmap::Vector{Int}
 	luKglob::Vector{SparseArrays.UMFPACK.UmfpackLU{Float64, Int64}}
+	Ksub::Vector{SubMatrix} # rows of the free dofs: columns of the free and of the prescribed dofs
 	function DomainMalloc(nprocesses, ndofs, eldofs, nnz_el)
 		nels = size(eldofs,2)
 		nnz_total = nels * nnz_el
@@ -58,7 +66,7 @@ struct DomainMalloc
 			Vector{Int}(undef, ndofs), Vector{Int}(undef, ndofs+1), Vector{Int}(undef, nnz_total), Vector{Float64}(undef, nnz_total),
 			Vector{Int}(undef, ndofs+1), Vector{Int}(undef, nnz_total), Vector{Float64}(undef, nnz_total),
 			nnz_el, eldofs, zeros(size(eldofs)), zeros(nprocesses, nels),
-			SparseMatrixCSC{Float64, Int64}[], Vector{Int}(undef, nnz_total), SparseArrays.UMFPACK.UmfpackLU{Float64, Int64}[])
+			SparseMatrixCSC{Float64, Int64}[], Vector{Int}(undef, nnz_total), SparseArrays.UMFPACK.UmfpackLU{Float64, Int64}[], SubMatrix[])
 	end
 end
 
@@ -78,6 +86,7 @@ mutable struct PostDataTS
 		))
 	PostDataTS(::Type{HydraulicFlow}, nnodes, nels) = new(Dict{Symbol, Matrix{Float64}}(
 		:p=>zeros(Float64, nnodes, 1),
+		:S_avg=>ones(Float64, nels, 1),
 		:qH=>zeros(Float64, nnodes, 2)
 		))
 end
